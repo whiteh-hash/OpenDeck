@@ -9,8 +9,9 @@ public class CoreContractTest {
  @Test public void progressIsIndeterminateWithoutLength(){assertEquals(-1,new InstallProgress(InstallState.DOWNLOADING,4,0,"").percent());}
  @Test public void progressNeverExceedsOneHundred(){assertEquals(100,new InstallProgress(InstallState.DOWNLOADING,120,100,"").percent());}
  @Test public void manifestRequiresHttpsAndSha256(){
-  new RootfsManifest(URI.create("https://example.invalid/rootfs.tar.xz"),new String(new char[64]).replace('\0','a'),0);
-  try{new RootfsManifest(URI.create("http://example.invalid/rootfs.tar.xz"),new String(new char[64]).replace('\\0','a'),0);fail("http must be rejected");}catch(IllegalArgumentException expected){}
+  String digest=new String(new char[64]).replace('\0','a');
+  new RootfsManifest(URI.create("https://example.invalid/rootfs.tar.xz"),digest,0);
+  try{new RootfsManifest(URI.create("http://example.invalid/rootfs.tar.xz"),digest,0);fail("http must be rejected");}catch(IllegalArgumentException expected){}
   try{new RootfsManifest(URI.create("https://example.invalid/rootfs.tar.xz"),"bad",0);fail("invalid digest must be rejected");}catch(IllegalArgumentException expected){}
  }
  @Test public void journalRoundTripsState()throws Exception{
