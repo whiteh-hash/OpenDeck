@@ -129,7 +129,7 @@ public final class SafeTarExtractor {
         try {
             Path supplied = root.getFileSystem().getPath(target);
             if (hardLink || supplied.isAbsolute()) {
-                targetPath = root.resolve(supplied.isAbsolute() ? supplied.toString().substring(1) : supplied);
+                targetPath = root.resolve(supplied.isAbsolute() ? root.getFileSystem().getPath(supplied.toString().substring(1)) : supplied);
             } else {
                 targetPath = link.getParent().resolve(supplied);
             }
