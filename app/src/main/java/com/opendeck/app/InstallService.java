@@ -58,22 +58,9 @@ public final class InstallService extends Service {
    publish(new InstallProgress(InstallState.PREFLIGHT,0,0,"Checking storage and preparing official Kali torrent"),0,null);
    stage="download official Kali torrent";
    KaliTorrentDownloader downloader=new KaliTorrentDownloader();
-   try {
-    iso=downloader.download(layout.downloads,(done,total,speed,peers,seeds,torrentState,trackerAlerts)->publish(
-     new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),
-     speed,null,peers,seeds,torrentState,trackerAlerts));
-   } catch(IOException torrentFailure) {
-    String reason=torrentFailure.getMessage()==null?"BitTorrent peer discovery failed":torrentFailure.getMessage();
-    if(!reason.contains("No connected peers for 60 seconds")) throw torrentFailure;
-    stage="fallback to official Kali HTTPS download";
-    publish(new InstallProgress(InstallState.DOWNLOADING,0,KaliIso.ISO_BYTES,
-      "No BitTorrent peers found; switching to official Kali HTTPS download"),0,null,0,0,
-      "HTTPS_FALLBACK",reason);
-    iso=downloader.downloadOfficialHttps(layout.downloads,
-      (done,total,speed,peers,seeds,torrentState,trackerAlerts)->publish(
-       new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via HTTPS fallback"),
-       speed,null,peers,seeds,torrentState,trackerAlerts),reason);
-   }
+   iso=downloader.download(layout.downloads,(done,total,speed,peers,seeds,torrentState,trackerAlerts)->publish(
+    new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),
+    speed,null,peers,seeds,torrentState,trackerAlerts));
    stage="verify official ISO SHA-256 and inspect image";
    publish(new InstallProgress(InstallState.VERIFYING,0,iso.toFile().length(),"Verifying official Kali SHA-256"),0,null);
    InstallResult result;
