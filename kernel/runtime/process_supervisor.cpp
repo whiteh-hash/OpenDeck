@@ -53,7 +53,8 @@ pid_t ProcessSupervisor::spawn(const std::vector<std::string>& arguments) {
         ::setpgid(0, 0);
         ::execv(argv[0], argv.data());
         const int error = errno;
-        (void)::write(error_pipe[1], &error, sizeof(error));
+        const ssize_t error_bytes = ::write(error_pipe[1], &error, sizeof(error));
+        (void)error_bytes;
         _exit(127);
     }
 
