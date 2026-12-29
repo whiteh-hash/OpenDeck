@@ -8,9 +8,6 @@ import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.TorrentStatus;
 import org.libtorrent4j.AlertListener;
 import org.libtorrent4j.alerts.Alert;
-import org.libtorrent4j.alerts.TrackerErrorAlert;
-import org.libtorrent4j.alerts.TrackerWarningAlert;
-import org.libtorrent4j.alerts.TorrentErrorAlert;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -77,6 +74,8 @@ public final class KaliTorrentDownloader {
             long lastReport = 0;
             long noPeersSince = startedAt;
             long noDataSince = startedAt;
+            long lastStallReport = 0;
+            boolean loggedTorrentConfig = false;
             session.download(info, downloadDirectory.toFile());
             while (true) {
                 checkCancelled();
@@ -89,6 +88,15 @@ public final class KaliTorrentDownloader {
                 String state = "ADDING_TORRENT";
                 if (handle != null && handle.isValid()) {
                     active[0] = handle;
+                    if (!loggedTorrentConfig) {
+                        java.util.List<String> trackerUrls = new java.util.ArrayList<>();
+                        for (org.libtorrent4j.AnnounceEntry tracker : handle.trackers()) {
+                            trackerUrls.add(tracker.url() + " [tier=" + tracker.tier() + "]");
+                        }
+                        appendAlert(alertLog, "Torrent metadata: name=" + info.name() + "; private=" + info.isPrivate()
+                                + "; info_hash=" + info.infoHash() + "; trackers=" + trackerUrls);
+                        loggedTorrentConfig = true;
+                    }
                     status = handle.status(true);
                     state = status.state().name();
                     if (status.errorCode().isError()) {
@@ -128,7 +136,8 @@ public final class KaliTorrentDownloader {
                     lastReport = now;
                 }
                 String diagnostic = alertSnapshot(alertLog);
-                if (observer != null && ((noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
+                if (observer != null && now - lastStallReport >= 15_000_000_000L
+                        && ((noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
                         || now - noDataSince >= 60_000_000_000L)) {
                     String warning = (noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
                             ? "WARNING: no connected peers for 60+ seconds; continuing discovery."
@@ -138,6 +147,7 @@ public final class KaliTorrentDownloader {
                             + "\nListen endpoints: " + session.listenEndpoints()
                             + "; listen port: " + session.listenPort()
                             + "; DHT running: " + session.isDhtRunning());
+                    lastStallReport = now;
                 }
                 sleep(500);
             }
