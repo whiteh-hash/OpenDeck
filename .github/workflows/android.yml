@@ -86,7 +86,7 @@ jobs:
           unzip -Z1 "$APK" | grep '^lib/' | tee /tmp/apk-native-libs.txt
           test -s /tmp/apk-native-libs.txt
           ! grep -v '^lib/arm64-v8a/' /tmp/apk-native-libs.txt
-          grep -q 'lib/arm64-v8a/libtorrent_jni.so' /tmp/apk-native-libs.txt
+          grep -q 'lib/arm64-v8a/libtorrent4j.so' /tmp/apk-native-libs.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
