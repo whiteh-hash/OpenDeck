@@ -58,7 +58,6 @@ public class SquashFsImageIntegrationTest {
             command("mksquashfs", fixture.toString(), squash.toString(),
                     "-noappend", "-no-progress", "-comp", compression, "-b", "131072");
             assertTrue("mksquashfs did not create an image", Files.size(squash) > 96);
-            Files.copy(squash, live.resolve("filesystem.squashfs"), StandardCopyOption.REPLACE_EXISTING);
             command("xorriso", "-as", "mkisofs", "-quiet", "-R", "-J",
                     "-o", iso.toString(), sourceRoot.toString());
             assertTrue("xorriso did not create an ISO", Files.size(iso) > Files.size(squash));
