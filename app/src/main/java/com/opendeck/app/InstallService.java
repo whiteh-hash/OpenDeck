@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class InstallService extends Service {
  public static final String ACTION_INSTALL="com.opendeck.app.INSTALL_ISO", ACTION_INSTALL_TORRENT="com.opendeck.app.INSTALL_KALI_TORRENT", ACTION_CANCEL="com.opendeck.app.CANCEL_INSTALL", ACTION_PROGRESS="com.opendeck.app.INSTALL_PROGRESS";
- public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total", EXTRA_SPEED="speed", EXTRA_ISO_PATH="iso_path", EXTRA_PEERS="peers", EXTRA_SEEDS="seeds", EXTRA_TORRENT_STATE="torrent_state", EXTRA_TRACKER_ALERTS="tracker_alerts";
+ public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total", EXTRA_SPEED="speed", EXTRA_ISO_PATH="iso_path", EXTRA_PEERS="peers", EXTRA_SEEDS="seeds";
  private static final int NOTIFICATION_ID=42;
  private volatile Thread worker;
  private final AtomicReference<InstallProgress> latest=new AtomicReference<>();
@@ -60,7 +60,7 @@ public final class InstallService extends Service {
    KaliTorrentDownloader downloader=new KaliTorrentDownloader();
    iso=downloader.download(layout.downloads,(done,total,speed,peers,seeds,torrentState,trackerAlerts)->publish(
     new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),
-    speed,null,peers,seeds,torrentState,trackerAlerts));
+    speed,null,peers,seeds));
    stage="verify official ISO SHA-256 and inspect image";
    publish(new InstallProgress(InstallState.VERIFYING,0,iso.toFile().length(),"Verifying official Kali SHA-256"),0,null);
    InstallResult result;
@@ -88,21 +88,18 @@ public final class InstallService extends Service {
   long speed=keepTorrentProgress?saved.getLong("last_speed",0):0;
   int peers=keepTorrentProgress?saved.getInt("last_peers",0):0;
   int seeds=keepTorrentProgress?saved.getInt("last_seeds",0):0;
-  String torrentState=keepTorrentProgress?saved.getString("last_torrent_state",""):"";
-  String alerts=keepTorrentProgress?saved.getString("last_tracker_alerts",""):"";
-  publish(new InstallProgress(state,done,total,message),speed,null,peers,seeds,torrentState,alerts);
+  publish(new InstallProgress(state,done,total,message),speed,null,peers,seeds);
  }
  private void publish(InstallProgress p){publish(p,0,null);}
- private void publish(InstallProgress p,long speed,String isoPath){publish(p,speed,isoPath,0,0,"","");}
- private void publish(InstallProgress p,long speed,String isoPath,int peers,int seeds,String torrentState,String trackerAlerts){
+ private void publish(InstallProgress p,long speed,String isoPath){publish(p,speed,isoPath,0,0);}
+ private void publish(InstallProgress p,long speed,String isoPath,int peers,int seeds){
   latest.set(p);
   getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit()
    .putString("last_state",p.state.name()).putString("last_detail",p.detail)
    .putLong("last_done",p.completed).putLong("last_total",p.total).putLong("last_speed",speed)
-   .putInt("last_peers",peers).putInt("last_seeds",seeds)
-   .putString("last_torrent_state",torrentState).putString("last_tracker_alerts",trackerAlerts).apply();
+   .putInt("last_peers",peers).putInt("last_seeds",seeds).apply();
   Intent update=new Intent(ACTION_PROGRESS).setPackage(getPackageName()).putExtra(EXTRA_STATE,p.state.name()).putExtra(EXTRA_DETAIL,p.detail).putExtra(EXTRA_DONE,p.completed).putExtra(EXTRA_TOTAL,p.total).putExtra(EXTRA_SPEED,speed)
-   .putExtra(EXTRA_PEERS,peers).putExtra(EXTRA_SEEDS,seeds).putExtra(EXTRA_TORRENT_STATE,torrentState).putExtra(EXTRA_TRACKER_ALERTS,trackerAlerts);
+   .putExtra(EXTRA_PEERS,peers).putExtra(EXTRA_SEEDS,seeds);
   if(isoPath!=null)update.putExtra(EXTRA_ISO_PATH,isoPath);
   sendBroadcast(update);
   boolean ongoing=p.state!=InstallState.READY&&p.state!=InstallState.FAILED&&p.state!=InstallState.CANCELLED;

@@ -23,8 +23,7 @@ public final class OpenDeckActivity extends Activity {
   String state=i.getStringExtra(InstallService.EXTRA_STATE),detail=i.getStringExtra(InstallService.EXTRA_DETAIL);
   long done=i.getLongExtra(InstallService.EXTRA_DONE,0),total=i.getLongExtra(InstallService.EXTRA_TOTAL,0),speed=i.getLongExtra(InstallService.EXTRA_SPEED,0);
   int peers=i.getIntExtra(InstallService.EXTRA_PEERS,0),seeds=i.getIntExtra(InstallService.EXTRA_SEEDS,0);
-  String torrentState=i.getStringExtra(InstallService.EXTRA_TORRENT_STATE),alerts=i.getStringExtra(InstallService.EXTRA_TRACKER_ALERTS);
-  progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds,torrentState,alerts));
+  progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds));
   progress.setIndeterminate(total<=0);if(total>0)progress.setProgress((int)Math.min(1000,done*1000/total));
   copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
   if("READY".equals(state)||"FAILED".equals(state)||"CANCELLED".equals(state)){
@@ -57,8 +56,8 @@ public final class OpenDeckActivity extends Activity {
   String state=p.getString("last_state",null);if(state==null)return;
   long done=p.getLong("last_done",0),total=p.getLong("last_total",0),speed=p.getLong("last_speed",0);
   int peers=p.getInt("last_peers",0),seeds=p.getInt("last_seeds",0);
-  String detail=p.getString("last_detail",""),torrentState=p.getString("last_torrent_state",""),alerts=p.getString("last_tracker_alerts","");
-  progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds,torrentState,alerts));
+  String detail=p.getString("last_detail","");
+  progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds));
   progress.setIndeterminate(total<=0 && !("FAILED".equals(state)||"READY".equals(state)||"CANCELLED".equals(state)));
   if(total>0)progress.setProgress((int)Math.min(1000,done*1000/total));
   copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
@@ -68,16 +67,14 @@ public final class OpenDeckActivity extends Activity {
    install.setEnabled(false);cancel.setEnabled(true);
   }
  }
- private static String formatProgress(String state,String detail,long done,long total,long speed,int peers,int seeds,String torrentState,String alerts){
+ private static String formatProgress(String state,String detail,long done,long total,long speed,int peers,int seeds){
   StringBuilder b=new StringBuilder();
   if(state!=null)b.append(state).append(" · ");
   if(total>0)b.append(String.format(java.util.Locale.ROOT,"%.1f%% · %.2f MB / %.2f MB",Math.min(100d,done*100d/total),done/1000000d,total/1000000d));
   else b.append("0.0% · 0.00 MB / 0.00 MB");
   b.append(" · ").append(String.format(java.util.Locale.ROOT,"%.2f MB/s",speed/1000000d));
   b.append(" · Peers: ").append(peers).append(" · Seeds: ").append(seeds);
-  b.append(" · Torrent: ").append(torrentState==null||torrentState.isEmpty()?"starting":torrentState);
   if(detail!=null&&!detail.isEmpty())b.append("\n").append(detail);
-  if(alerts!=null&&!alerts.isEmpty())b.append("\n").append(alerts);
   return b.toString();
  }
  private void confirmNetworkAndInstall(){
