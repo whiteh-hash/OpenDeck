@@ -13,6 +13,7 @@ import java.io.File;
 public final class OpenDeckActivity extends Activity {
  private static final int PICK_ISO=701;
  private TextView status,selected,progressText;
+ private Button copyError;
  private ProgressBar progress;
  private Uri selectedUri;
  private Button install,cancel,selectedInstall;
@@ -23,6 +24,7 @@ public final class OpenDeckActivity extends Activity {
   long done=i.getLongExtra(InstallService.EXTRA_DONE,0),total=i.getLongExtra(InstallService.EXTRA_TOTAL,0),speed=i.getLongExtra(InstallService.EXTRA_SPEED,0);
   progressText.setText((state==null?"":state+" · ")+(detail==null?"":detail)+(speed>0?" · "+humanRate(speed):""));
   progress.setIndeterminate(total<=0);if(total>0)progress.setProgress((int)Math.min(100,done*100/total));
+  copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
   if("READY".equals(state)||"FAILED".equals(state)||"CANCELLED".equals(state)){
    install.setEnabled(true);selectedInstall.setEnabled(selectedUri!=null);cancel.setEnabled(false);refreshStatus();
    String path=i.getStringExtra(InstallService.EXTRA_ISO_PATH);if("READY".equals(state)&&path!=null)offerIsoDeletion(path);
@@ -41,6 +43,8 @@ public final class OpenDeckActivity extends Activity {
   cancel=new Button(this);cancel.setText("Cancelar instalación");cancel.setEnabled(false);root.addView(cancel);cancel.setOnClickListener(v->{startService(new Intent(this,InstallService.class).setAction(InstallService.ACTION_CANCEL));cancel.setEnabled(false);});
   progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);root.addView(progress);
   progressText=new TextView(this);root.addView(progressText);
+  copyError=new Button(this);copyError.setText("Copiar error completo");copyError.setVisibility(View.GONE);root.addView(copyError);
+  copyError.setOnClickListener(v->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("OpenDeck installation error",progressText.getText()));Toast.makeText(this,"Error copiado",Toast.LENGTH_SHORT).show();});
   setContentView(root);
   try{new InstallRecovery().recover(new RootfsLayout(getFilesDir().toPath()));}catch(Exception e){status.setText("Recovery error: "+safe(e));}
   refreshStatus();
