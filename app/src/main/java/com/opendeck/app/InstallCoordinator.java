@@ -46,10 +46,11 @@ public final class InstallCoordinator {
    String actual=digest(iso,observer);
    if(!actual.equalsIgnoreCase(expectedSha256))throw new IOException("SHA-256 mismatch. Expected official Kali value "+expectedSha256+"; received "+actual);
    checkCancelled();
-   ByteBuffer superblock=iso.read(0,96);
-   if(superblock.getInt(0)!=0x73717368)throw new IOException("ISO does not contain a valid SquashFS superblock at the selected payload");
+   ByteSource squashfs=new Iso9660Reader(iso).open("live/filesystem.squashfs");
+   ByteBuffer superblock=squashfs.read(0,96);
+   if(superblock.getInt(0)!=0x73717368)throw new IOException("ISO live/filesystem.squashfs is not a valid SquashFS image");
    long squashBytes=superblock.getLong(40);
-   if(squashBytes<=0||squashBytes>iso.size())throw new IOException("Invalid SquashFS size in image");
+   if(squashBytes<=0||squashBytes>squashfs.size())throw new IOException("Invalid SquashFS size in image");
    long required=Math.max(8L*1024*1024*1024,Math.addExact(Math.multiplyExact(squashBytes,2L),1024L*1024*1024));
    long free=Files.getFileStore(layout.base).getUsableSpace();
    if(free<required)throw new IOException("Insufficient storage: need approximately "+human(required)+" free; available "+human(free)+". Free space and try again.");
@@ -57,7 +58,7 @@ public final class InstallCoordinator {
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);
    journal.write(InstallState.EXTRACTING,"live/filesystem.squashfs");
    emit(observer,InstallState.EXTRACTING,0,squashBytes,"Extracting live/filesystem.squashfs directly from selected ISO");
-   extractor.extract(new Iso9660Reader(iso).open("live/filesystem.squashfs"),layout.staging,
+   extractor.extract(squashfs,layout.staging,
     bytes -> emit(observer,InstallState.EXTRACTING,bytes,0,"Extracted "+human(bytes)+" of rootfs data"));
    checkCancelled();
    journal.write(InstallState.VALIDATING,"rootfs contract");emit(observer,InstallState.VALIDATING,0,0,"Validating Kali ARM64 rootfs");validator.validate(layout.staging);
