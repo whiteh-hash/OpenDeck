@@ -52,7 +52,7 @@ public final class InstallCoordinator {
    long squashBytes=superblock.getLong(40);
    if(squashBytes<=0||squashBytes>squashfs.size())throw new IOException("Invalid SquashFS size in image");
    long required=Math.max(1L*1024*1024*1024,Math.addExact(Math.multiplyExact(squashBytes,2L),1024L*1024*1024));
-   long free=Files.getFileStore(layout.base).getUsableSpace();
+   long free=layout.base.toFile().getUsableSpace();
    if(free<required)throw new IOException("Insufficient storage: need approximately "+human(required)+" free; available "+human(free)+". Free space and try again.");
    checkCancelled();
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);
