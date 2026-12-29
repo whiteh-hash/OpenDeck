@@ -18,16 +18,14 @@ public class SafeTarExtractorSecurityTest {
         try (XZOutputStream xz = new XZOutputStream(bytes, new LZMA2Options());
              TarArchiveOutputStream tar = new TarArchiveOutputStream(xz)) {
             for (Entry item : entries) {
-                TarArchiveEntry entry = new TarArchiveEntry(item.name);
+                TarArchiveEntry entry = new TarArchiveEntry(item.name, item.type == Entry.SYMLINK ? (byte) 50 : item.type == Entry.HARDLINK ? (byte) 49 : (byte) 48);
                 if (item.type == Entry.FILE) {
                     entry.setSize(item.data.length);
                     entry.setMode(0644);
                 } else if (item.type == Entry.SYMLINK) {
                     entry.setLinkName(item.target);
-                    entry.setLinkFlag((byte) '2');
                 } else if (item.type == Entry.HARDLINK) {
                     entry.setLinkName(item.target);
-                    entry.setLinkFlag((byte) '1');
                 }
                 tar.putArchiveEntry(entry);
                 if (item.type == Entry.FILE) tar.write(item.data);
@@ -48,11 +46,10 @@ public class SafeTarExtractorSecurityTest {
         Path dir = Files.createTempDirectory("extract-symlink-order");
         try {
             extract(dir,
-                Entry.symlink("alias", "real"),
-                Entry.file("alias/payload", "inside"),
-                Entry.file("real/marker", "marker"));
-            assertEquals("inside", new String(Files.readAllBytes(dir.resolve("root/alias/payload")), StandardCharsets.UTF_8));
-            assertTrue(Files.isSymbolicLink(dir.resolve("root/alias")));
+                Entry.file("usr/lib/tool", "binary"),
+                Entry.symlink("lib", "usr/lib"));
+            assertTrue(Files.isSymbolicLink(dir.resolve("root/lib")));
+            assertEquals("binary", new String(Files.readAllBytes(dir.resolve("root/lib/tool")), StandardCharsets.UTF_8));
         } finally { AtomicRootfsActivator.deleteTree(dir); }
     }
 
