@@ -80,7 +80,16 @@ public final class InstallService extends Service {
     +(e.getMessage()==null?"":": "+e.getMessage())
     +"\n\nFull exception:\n"+trace;
   InstallState state=Thread.currentThread().isInterrupted()?InstallState.CANCELLED:InstallState.FAILED;
-  publish(new InstallProgress(state,0,0,message),0,null);
+  android.content.SharedPreferences saved=getSharedPreferences("opendeck_installer",MODE_PRIVATE);
+  boolean keepTorrentProgress=stage.contains("torrent");
+  long done=keepTorrentProgress?saved.getLong("last_done",0):0;
+  long total=keepTorrentProgress?saved.getLong("last_total",0):0;
+  long speed=keepTorrentProgress?saved.getLong("last_speed",0):0;
+  int peers=keepTorrentProgress?saved.getInt("last_peers",0):0;
+  int seeds=keepTorrentProgress?saved.getInt("last_seeds",0):0;
+  String torrentState=keepTorrentProgress?saved.getString("last_torrent_state",""):"";
+  String alerts=keepTorrentProgress?saved.getString("last_tracker_alerts",""):"";
+  publish(new InstallProgress(state,done,total,message),speed,null,peers,seeds,torrentState,alerts);
  }
  private void publish(InstallProgress p){publish(p,0,null);}
  private void publish(InstallProgress p,long speed,String isoPath){publish(p,speed,isoPath,0,0,"","");}
