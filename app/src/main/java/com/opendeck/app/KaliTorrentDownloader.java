@@ -1,5 +1,6 @@
 package com.opendeck.app;
 
+import org.libtorrent4j.AnnounceEntry;
 import org.libtorrent4j.SessionManager;
 import org.libtorrent4j.SessionParams;
 import org.libtorrent4j.SettingsPack;
@@ -20,6 +21,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.Locale;
 
 /** Resumable official Kali Live ARM64 torrent download. */
@@ -29,6 +31,12 @@ public final class KaliTorrentDownloader {
     }
 
     private static final int MAX_TORRENT_BYTES = 2 * 1024 * 1024;
+    /** Abort (instead of looping forever) when the swarm is unreachable. */
+    private static final long NO_PEERS_LIMIT_NANOS = 10 * 60_000_000_000L;
+    private static final long NO_DATA_LIMIT_NANOS = 30 * 60_000_000_000L;
+    private static final long PROGRESS_INTERVAL_NANOS = 500_000_000L;
+    private static final long SNAPSHOT_INTERVAL_NANOS = 2_500_000_000L;
+    private static final long STALL_REPORT_INTERVAL_NANOS = 15_000_000_000L;
 
     public Path download(Path downloadDirectory, Progress observer) throws IOException {
         Files.createDirectories(downloadDirectory);
@@ -47,7 +55,9 @@ public final class KaliTorrentDownloader {
                     " bytes, metadata reports " + info.totalSize());
         }
 
-        SessionManager session = new SessionManager(true);
+        // logging=false keeps the alert mask without the per-peer/dht log spam: the
+        // tracker, state and error alerts needed to diagnose a stalled download remain.
+        SessionManager session = new SessionManager(false);
         TorrentHandle[] active = new TorrentHandle[1];
         StringBuilder alertLog = new StringBuilder();
         AlertListener alertListener = new AlertListener() {
@@ -60,14 +70,19 @@ public final class KaliTorrentDownloader {
         try {
             SettingsPack settings = new SettingsPack();
             settings.setEnableDht(true);
-            settings.setEnableLsd(false);
-            settings.listenInterfaces("0.0.0.0:0");
+            settings.setEnableLsd(true);
+            // Dual-stack listen sockets: mobile networks are frequently IPv6-only.
+            settings.listenInterfaces("0.0.0.0:0,[::]:0");
             settings.setDhtBootstrapNodes("dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.bt.ouinet.work:6881");
-            session.start(new SessionParams(settings));
+            SessionParams params = new SessionParams(settings);
+            // POSIX disk I/O: the default mmap backend aborts natively on Android 15
+            // FUSE-backed storage (libtorrent4j issue #317, fixed by setPosixDiskIO()).
+            params.setPosixDiskIO();
+            session.start(params);
             appendAlert(alertLog, "OpenDeck network diagnostics: listen_interfaces=" + settings.listenInterfaces()
-                    + "; listen_interfaces=" + session.listenInterfaces() + "; listen_endpoints=" + session.listenEndpoints()
                     + "; DHT enabled=" + settings.isEnableDht() + "; DHT running=" + session.isDhtRunning()
-                    + "; DHT bootstrap=" + settings.getDhtBootstrapNodes());
+                    + "; DHT bootstrap=" + settings.getDhtBootstrapNodes()
+                    + "; disk I/O=posix; trackers pinned=" + KaliIso.TORRENT_TRACKERS.length);
             long startedAt = System.nanoTime();
             long lastBytes = 0;
             long lastTime = startedAt;
@@ -75,8 +90,15 @@ public final class KaliTorrentDownloader {
             long noPeersSince = startedAt;
             long noDataSince = startedAt;
             long lastStallReport = 0;
+            long lastSnapshot = 0;
+            String cachedSnapshot = "";
             boolean loggedTorrentConfig = false;
             session.download(info, downloadDirectory.toFile());
+            // CRITICAL FIX (issue #304): apply the trackers embedded in the .torrent
+            // explicitly; SessionManager.download() drops them, leaving DHT as the only
+            // peer source, which fails on NAT/mobile networks where the download stalls
+            // forever with zero peers.
+            applyPinnedTrackers(session, info, alertLog);
             while (true) {
                 checkCancelled();
                 TorrentHandle handle = session.find(info.infoHash());
@@ -90,7 +112,7 @@ public final class KaliTorrentDownloader {
                     active[0] = handle;
                     if (!loggedTorrentConfig) {
                         java.util.List<String> trackerUrls = new java.util.ArrayList<>();
-                        for (org.libtorrent4j.AnnounceEntry tracker : handle.trackers()) {
+                        for (AnnounceEntry tracker : handle.trackers()) {
                             trackerUrls.add(tracker.url() + " [tier=" + tracker.tier() + "]");
                         }
                         appendAlert(alertLog, "Torrent metadata: name=" + info.name() + "; private=" + info.isPrivate()
@@ -113,13 +135,19 @@ public final class KaliTorrentDownloader {
                     else if (noPeersSince == 0) noPeersSince = now;
                     lastBytes = current;
                     lastTime = now;
-                    if (observer != null && (now - lastReport >= 500_000_000L || status.isSeeding())) {
+                    if (now - lastSnapshot >= SNAPSHOT_INTERVAL_NANOS) {
+                        cachedSnapshot = alertSnapshot(alertLog);
+                        lastSnapshot = now;
+                    }
+                    if (observer != null && (now - lastReport >= PROGRESS_INTERVAL_NANOS || status.isSeeding())) {
                         observer.onProgress(Math.min(KaliIso.ISO_BYTES, current), KaliIso.ISO_BYTES,
-                                Math.max(0, rate), peers, seeds, state, alertSnapshot(alertLog));
+                                Math.max(0, rate), peers, seeds, state, cachedSnapshot);
                         lastReport = now;
                     }
                     if (status.isSeeding() || status.isFinished()) {
-                        // Remove the torrent before returning: no seeding after completion.
+                        // Flush every buffered block to disk before unhooking the torrent:
+                        // the caller verifies the file's SHA-256 immediately afterwards.
+                        try { handle.flushCache(); } catch (RuntimeException ignored) {}
                         session.remove(handle);
                         active[0] = null;
                         Path iso = locateIso(downloadDirectory);
@@ -130,13 +158,24 @@ public final class KaliTorrentDownloader {
                                 peers, seeds, state, alertSnapshot(alertLog));
                         return iso;
                     }
-                } else if (observer != null && now - lastReport >= 500_000_000L) {
+                } else if (observer != null && now - lastReport >= PROGRESS_INTERVAL_NANOS) {
                     observer.onProgress(Math.min(KaliIso.ISO_BYTES, lastBytes), KaliIso.ISO_BYTES, 0,
-                            0, 0, state, alertSnapshot(alertLog));
+                            0, 0, state, cachedSnapshot);
                     lastReport = now;
                 }
                 String diagnostic = alertSnapshot(alertLog);
-                if (observer != null && now - lastStallReport >= 15_000_000_000L
+                if (now - noPeersSince >= NO_PEERS_LIMIT_NANOS && noPeersSince != 0) {
+                    throw new IOException("No BitTorrent peers found for 10 minutes. The Kali tracker could not be "
+                            + "reached and DHT did not produce peers on this network.\nTry again on a different "
+                            + "network (Wi-Fi) or install manually with 'Elegir ISO'."
+                            + alertSnapshot(alertLog));
+                }
+                if (now - noDataSince >= NO_DATA_LIMIT_NANOS) {
+                    throw new IOException("No download data for 30 minutes with peers connected. The swarm is not "
+                            + "transferring; retry later or install manually with 'Elegir ISO'."
+                            + alertSnapshot(alertLog));
+                }
+                if (observer != null && now - lastStallReport >= STALL_REPORT_INTERVAL_NANOS
                         && ((noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
                         || now - noDataSince >= 60_000_000_000L)) {
                     String warning = (noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
@@ -145,7 +184,7 @@ public final class KaliTorrentDownloader {
                     observer.onProgress(Math.min(KaliIso.ISO_BYTES, lastBytes), KaliIso.ISO_BYTES, 0,
                             peers, seeds, state, diagnostic + "\n" + warning
                             + "\nListen endpoints: " + session.listenEndpoints()
-                            + "; configured listen interfaces: " + session.listenInterfaces()
+                            + "; configured listen interfaces: " + settings.listenInterfaces()
                             + "; DHT running: " + session.isDhtRunning());
                     lastStallReport = now;
                 }
@@ -158,10 +197,39 @@ public final class KaliTorrentDownloader {
             if (handle != null && handle.isValid()) {
                 try { session.remove(handle); } catch (RuntimeException ignored) {}
             }
-            session.stop();
+            try { session.stop(); } catch (RuntimeException ignored) {}
         }
     }
 
+    /**
+     * Applies the trackers of the pinned official .torrent to the added torrent.
+     * Waits for the asynchronous add to surface a handle, then registers each
+     * official tracker; libtorrent starts announcing within seconds.
+     */
+    private static void applyPinnedTrackers(SessionManager session, TorrentInfo info, StringBuilder alertLog)
+            throws InterruptedIOException {
+        for (int attempt = 0; attempt < 40; attempt++) {
+            TorrentHandle handle = session.find(info.infoHash());
+            if (handle != null && handle.isValid()) {
+                int applied = 0;
+                for (String url : KaliIso.TORRENT_TRACKERS) {
+                    try {
+                        // Adding the tracker triggers an immediate announce (event=started)
+                        // and peers arrive from the tracker within seconds.
+                        handle.addTracker(new AnnounceEntry(url));
+                        applied++;
+                    } catch (RuntimeException e) {
+                        appendAlert(alertLog, "Could not apply tracker " + url + ": " + e);
+                    }
+                }
+                appendAlert(alertLog, "Applied " + applied + " official Kali trackers: "
+                        + Arrays.toString(KaliIso.TORRENT_TRACKERS));
+                return;
+            }
+            sleep(250);
+        }
+        appendAlert(alertLog, "WARNING: torrent handle never appeared; trackers could not be applied");
+    }
 
     private static void obtainVerifiedTorrent(Path destination) throws IOException {
         if (Files.isRegularFile(destination) &&
