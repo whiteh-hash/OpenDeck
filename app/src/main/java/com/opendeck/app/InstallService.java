@@ -6,24 +6,28 @@ import android.net.Uri;
 import android.os.*;
 import java.io.*;
 import java.nio.channels.FileChannel;
+import java.nio.file.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class InstallService extends Service {
- public static final String ACTION_INSTALL="com.opendeck.app.INSTALL_ISO", ACTION_CANCEL="com.opendeck.app.CANCEL_INSTALL", ACTION_PROGRESS="com.opendeck.app.INSTALL_PROGRESS";
- public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total";
+ public static final String ACTION_INSTALL="com.opendeck.app.INSTALL_ISO", ACTION_INSTALL_TORRENT="com.opendeck.app.INSTALL_KALI_TORRENT", ACTION_CANCEL="com.opendeck.app.CANCEL_INSTALL", ACTION_PROGRESS="com.opendeck.app.INSTALL_PROGRESS";
+ public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total", EXTRA_SPEED="speed", EXTRA_ISO_PATH="iso_path";
  private static final int NOTIFICATION_ID=42;
  private volatile Thread worker;
  private final AtomicReference<InstallProgress> latest=new AtomicReference<>();
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   if(intent!=null&&ACTION_CANCEL.equals(intent.getAction())){Thread t=worker;if(t!=null)t.interrupt();return START_NOT_STICKY;}
-  if(intent==null||!ACTION_INSTALL.equals(intent.getAction())){stopSelf(startId);return START_NOT_STICKY;}
-  startForeground(NOTIFICATION_ID,notification("Preparing ISO installation",0,0,true));
+  if(intent==null||(!ACTION_INSTALL.equals(intent.getAction())&&!ACTION_INSTALL_TORRENT.equals(intent.getAction()))){stopSelf(startId);return START_NOT_STICKY;}
+  startForeground(NOTIFICATION_ID,notification("Preparing Kali installation",0,0,true,0));
   if(worker!=null&&worker.isAlive())return START_NOT_STICKY;
-  Uri uri=Uri.parse(intent.getStringExtra(EXTRA_URI));String sha=intent.getStringExtra(EXTRA_SHA);
-  worker=new Thread(()->runInstall(uri,sha,startId),"OpenDeck-ISO-install");worker.start();
+  boolean torrent=ACTION_INSTALL_TORRENT.equals(intent.getAction());
+  Uri uri=torrent?null:Uri.parse(intent.getStringExtra(EXTRA_URI));
+  String sha=intent.getStringExtra(EXTRA_SHA);
+  worker=new Thread(()->{try{if(torrent)runTorrentInstall();else runSelectedIsoInstall(uri,sha);}finally{worker=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}},"OpenDeck-Kali-install");
+  worker.start();
   return START_NOT_STICKY;
  }
- private void runInstall(Uri uri,String sha,int startId){
+ private void runSelectedIsoInstall(Uri uri,String sha){
   try{
    RootfsLayout layout=new RootfsLayout(getFilesDir().toPath());
    InstallResult result;
@@ -34,33 +38,57 @@ public final class InstallService extends Service {
      result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),sha,this::publish);
     }
    }
-   publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs installed at "+result.rootfs));
-  }catch(Exception e){
-   String message=e instanceof InterruptedIOException?"Installation cancelled":(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
-   InstallState state=Thread.currentThread().isInterrupted()?InstallState.CANCELLED:InstallState.FAILED;
-   publish(new InstallProgress(state,0,0,message));
-  }finally{worker=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}
+   publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs installed at "+result.rootfs),0,null);
+  }catch(Exception e){publishFailure(e);}
  }
- private void publish(InstallProgress p){
+ private void runTorrentInstall(){
+  Path iso=null;
+  try{
+   RootfsLayout layout=new RootfsLayout(getFilesDir().toPath());layout.create();
+   long minimum=KaliIso.ISO_BYTES+1024L*1024*1024;
+   long free=Files.getFileStore(layout.base).getUsableSpace();
+   if(free<minimum)throw new IOException("Insufficient free storage for the 4.29 GB Kali ISO download. Need at least "+minimum+" bytes before downloading.");
+   publish(new InstallProgress(InstallState.PREFLIGHT,0,0,"Checking storage and preparing official Kali torrent"),0,null);
+   iso=new KaliTorrentDownloader().download(layout.downloads,(done,total,speed)->publish(
+    new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),speed,null));
+   publish(new InstallProgress(InstallState.VERIFYING,0,iso.toFile().length(),"Verifying official Kali SHA-256"),0,null);
+   InstallResult result;
+   try(FileChannel channel=FileChannel.open(iso,StandardOpenOption.READ)){
+    result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),KaliIso.SHA256,this::publish);
+   }
+   publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs activated at "+result.rootfs),0,iso.toString());
+  }catch(Exception e){publishFailure(e);}
+ }
+ private void publishFailure(Exception e){
+  String message=e instanceof InterruptedIOException?"Installation cancelled":(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
+  InstallState state=Thread.currentThread().isInterrupted()?InstallState.CANCELLED:InstallState.FAILED;
+  publish(new InstallProgress(state,0,0,message),0,null);
+ }
+ private void publish(InstallProgress p){publish(p,0,null);}
+ private void publish(InstallProgress p,long speed,String isoPath){
   latest.set(p);
-  Intent update=new Intent(ACTION_PROGRESS).setPackage(getPackageName()).putExtra(EXTRA_STATE,p.state.name()).putExtra(EXTRA_DETAIL,p.detail).putExtra(EXTRA_DONE,p.completed).putExtra(EXTRA_TOTAL,p.total);
+  Intent update=new Intent(ACTION_PROGRESS).setPackage(getPackageName()).putExtra(EXTRA_STATE,p.state.name()).putExtra(EXTRA_DETAIL,p.detail).putExtra(EXTRA_DONE,p.completed).putExtra(EXTRA_TOTAL,p.total).putExtra(EXTRA_SPEED,speed);
+  if(isoPath!=null)update.putExtra(EXTRA_ISO_PATH,isoPath);
   sendBroadcast(update);
   boolean ongoing=p.state!=InstallState.READY&&p.state!=InstallState.FAILED&&p.state!=InstallState.CANCELLED;
   NotificationManager manager=getSystemService(NotificationManager.class);
-  manager.notify(NOTIFICATION_ID,notification(p.detail,p.completed,p.total,ongoing));
+  manager.notify(NOTIFICATION_ID,notification(p.detail,p.completed,p.total,ongoing,speed));
  }
- private Notification notification(String text,long done,long total,boolean ongoing){
+ private Notification notification(String text,long done,long total,boolean ongoing,long speed){
   String channel="opendeck_install";
   NotificationManager manager=getSystemService(NotificationManager.class);
   if(Build.VERSION.SDK_INT>=26&&manager.getNotificationChannel(channel)==null)manager.createNotificationChannel(new NotificationChannel(channel,"OpenDeck installation",NotificationManager.IMPORTANCE_LOW));
   Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,channel):new Notification.Builder(this);
   Intent cancel=new Intent(this,InstallService.class).setAction(ACTION_CANCEL);
   PendingIntent pi=PendingIntent.getService(this,43,cancel,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-  b.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("OpenDeck · Kali ARM64").setContentText(text).setOngoing(ongoing);
+  String detail=text;
+  if(speed>0)detail+=" · "+humanRate(speed);
+  b.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("OpenDeck · Kali ARM64").setContentText(detail).setOngoing(ongoing);
   if(total>0)b.setProgress(100,(int)Math.min(100,done*100/total),false);else b.setProgress(0,0,true);
   if(ongoing)b.addAction(new Notification.Action.Builder(null,"Cancel",pi).build());
   return b.build();
  }
+ private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
  @Override public void onDestroy(){Thread t=worker;if(t!=null)t.interrupt();super.onDestroy();}
  @Override public android.os.IBinder onBind(Intent intent){return null;}
 }
