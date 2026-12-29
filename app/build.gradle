@@ -44,4 +44,5 @@ dependencies {
     implementation 'org.tukaani:xz:1.10'
     implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'commons-io:commons-io:2.18.0'
 }
