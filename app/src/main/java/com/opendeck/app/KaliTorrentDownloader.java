@@ -50,20 +50,13 @@ public final class KaliTorrentDownloader {
                     " bytes, metadata reports " + info.totalSize());
         }
 
-        SessionManager session = new SessionManager();
+        SessionManager session = new SessionManager(true);
         TorrentHandle[] active = new TorrentHandle[1];
         StringBuilder alertLog = new StringBuilder();
         AlertListener alertListener = new AlertListener() {
             @Override public int[] types() { return null; }
             @Override public void alert(Alert<?> alert) {
-                if (alert instanceof TrackerErrorAlert || alert instanceof TrackerWarningAlert ||
-                        alert instanceof TorrentErrorAlert) {
-                    synchronized (alertLog) {
-                        String line = alert.what() + ": " + alert.message();
-                        if (alertLog.length() > 6000) alertLog.delete(0, alertLog.length() - 6000);
-                        alertLog.append(line).append('\n');
-                    }
-                }
+                appendAlert(alertLog, alert.what() + ": " + alert.message());
             }
         };
         session.addListener(alertListener);
@@ -71,7 +64,13 @@ public final class KaliTorrentDownloader {
             SettingsPack settings = new SettingsPack();
             settings.setEnableDht(true);
             settings.setEnableLsd(false);
+            settings.listenInterfaces("0.0.0.0:0");
+            settings.setDhtBootstrapNodes("dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.bt.ouinet.work:6881");
             session.start(new SessionParams(settings));
+            appendAlert(alertLog, "OpenDeck network diagnostics: listen_interfaces=" + settings.listenInterfaces()
+                    + "; listen_port=" + session.listenPort() + "; listen_endpoints=" + session.listenEndpoints()
+                    + "; DHT enabled=" + settings.isEnableDht() + "; DHT running=" + session.isDhtRunning()
+                    + "; DHT bootstrap=" + settings.getDhtBootstrapNodes());
             long startedAt = System.nanoTime();
             long lastBytes = 0;
             long lastTime = startedAt;
@@ -129,11 +128,16 @@ public final class KaliTorrentDownloader {
                     lastReport = now;
                 }
                 String diagnostic = alertSnapshot(alertLog);
-                if (noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L) {
-                    throw new IOException("No connected peers for 60 seconds. Tracker/DHT did not find peers." + diagnostic);
-                }
-                if (now - noDataSince >= 60_000_000_000L) {
-                    throw new IOException("No download data received for 60 seconds." + diagnostic);
+                if (observer != null && ((noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
+                        || now - noDataSince >= 60_000_000_000L)) {
+                    String warning = (noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
+                            ? "WARNING: no connected peers for 60+ seconds; continuing discovery."
+                            : "WARNING: no download data for 60+ seconds; continuing discovery.";
+                    observer.onProgress(Math.min(KaliIso.ISO_BYTES, lastBytes), KaliIso.ISO_BYTES, 0,
+                            peers, seeds, state, diagnostic + "\n" + warning
+                            + "\nListen endpoints: " + session.listenEndpoints()
+                            + "; listen port: " + session.listenPort()
+                            + "; DHT running: " + session.isDhtRunning());
                 }
                 sleep(500);
             }
@@ -148,83 +152,6 @@ public final class KaliTorrentDownloader {
         }
     }
 
-
-    /**
-     * Official HTTPS fallback used only when the torrent swarm has no peers.
-     * The downloaded image is accepted only after exact length and SHA-256 checks.
-     */
-    public Path downloadOfficialHttps(Path downloadDirectory, Progress observer, String torrentDiagnostic) throws IOException {
-        Files.createDirectories(downloadDirectory);
-        Path destination = downloadDirectory.resolve(KaliIso.FILE_NAME);
-        Path temporary = downloadDirectory.resolve(KaliIso.FILE_NAME + ".https.part");
-        Files.deleteIfExists(destination);
-        Files.deleteIfExists(temporary);
-
-        HttpURLConnection connection = (HttpURLConnection) new URL(KaliIso.ISO_URL).openConnection();
-        connection.setConnectTimeout(20000);
-        connection.setReadTimeout(60000);
-        connection.setInstanceFollowRedirects(true);
-        connection.setRequestProperty("User-Agent", "OpenDeck-Kali-Installer/1.0");
-        long completed = 0;
-        long lastBytes = 0;
-        long lastTime = System.nanoTime();
-        long lastReport = 0;
-        try {
-            int code = connection.getResponseCode();
-            if (code != HttpURLConnection.HTTP_OK) {
-                throw new IOException("Official Kali HTTPS server returned HTTP " + code);
-            }
-            long declared = connection.getContentLengthLong();
-            if (declared >= 0 && declared != KaliIso.ISO_BYTES) {
-                throw new IOException("Official HTTPS ISO length mismatch: expected " +
-                        KaliIso.ISO_BYTES + " bytes, server declared " + declared);
-            }
-            try (InputStream in = connection.getInputStream();
-                 java.io.OutputStream out = Files.newOutputStream(temporary)) {
-                byte[] buffer = new byte[1024 * 1024];
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    checkCancelled();
-                    completed += n;
-                    if (completed > KaliIso.ISO_BYTES) {
-                        throw new IOException("Official HTTPS ISO exceeds expected size");
-                    }
-                    out.write(buffer, 0, n);
-                    long now = System.nanoTime();
-                    if (observer != null && now - lastReport >= 500_000_000L) {
-                        long elapsed = Math.max(1L, now - lastTime);
-                        long speed = Math.max(0L, (long) ((completed - lastBytes) * 1_000_000_000d / elapsed));
-                        observer.onProgress(completed, KaliIso.ISO_BYTES, speed, 0, 0,
-                                "HTTPS_FALLBACK", "BitTorrent unavailable: " + torrentDiagnostic);
-                        lastBytes = completed;
-                        lastTime = now;
-                        lastReport = now;
-                    }
-                }
-            }
-            if (completed != KaliIso.ISO_BYTES) {
-                throw new IOException("Official HTTPS ISO length mismatch: expected " +
-                        KaliIso.ISO_BYTES + " bytes, received " + completed);
-            }
-            String actual = sha256(temporary);
-            if (!KaliIso.SHA256.equalsIgnoreCase(actual)) {
-                throw new IOException("Official Kali HTTPS ISO SHA-256 mismatch: " + actual);
-            }
-            try {
-                Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
-            }
-            if (observer != null) {
-                observer.onProgress(KaliIso.ISO_BYTES, KaliIso.ISO_BYTES, 0, 0, 0,
-                        "HTTPS_VERIFIED", "BitTorrent unavailable: " + torrentDiagnostic);
-            }
-            return destination;
-        } finally {
-            connection.disconnect();
-            Files.deleteIfExists(temporary);
-        }
-    }
 
     private static void obtainVerifiedTorrent(Path destination) throws IOException {
         if (Files.isRegularFile(destination) &&
@@ -272,10 +199,17 @@ public final class KaliTorrentDownloader {
         }
     }
 
+    private static void appendAlert(StringBuilder log, String line) {
+        synchronized (log) {
+            if (log.length() > 10000) log.delete(0, log.length() - 10000);
+            log.append(System.currentTimeMillis()).append(" ").append(line).append('\n');
+        }
+    }
+
     private static String alertSnapshot(StringBuilder log) {
         synchronized (log) {
-            return log.length() == 0 ? "\nTracker alerts: none received yet."
-                    : "\nTracker/libtorrent alerts:\n" + log.toString();
+            return log.length() == 0 ? "\nNo libtorrent alerts received yet."
+                    : "\nLibtorrent diagnostics and alerts:\n" + log.toString();
         }
     }
 
