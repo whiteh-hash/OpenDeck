@@ -28,40 +28,56 @@ public final class InstallService extends Service {
   return START_NOT_STICKY;
  }
  private void runSelectedIsoInstall(Uri uri,String sha){
+  String stage="prepare installation directory";
   try{
    RootfsLayout layout=new RootfsLayout(getFilesDir().toPath());
+   stage="create installation directory";layout.create();
+   stage="open selected ISO";
    InstallResult result;
    try(ParcelFileDescriptor pfd=getContentResolver().openFileDescriptor(uri,"r")){
     if(pfd==null)throw new IOException("Android could not open the selected ISO descriptor");
     try(ParcelFileDescriptor.AutoCloseInputStream stream=new ParcelFileDescriptor.AutoCloseInputStream(pfd)){
      FileChannel channel=stream.getChannel();
+     stage="verify, extract and activate selected ISO";
      result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),sha,this::publish);
     }
    }
    publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs installed at "+result.rootfs),0,null);
-  }catch(Exception e){publishFailure(e);}
+  }catch(Exception e){publishFailure(stage,e);}
  }
  private void runTorrentInstall(){
   Path iso=null;
+  String stage="prepare installation directory";
   try{
-   RootfsLayout layout=new RootfsLayout(getFilesDir().toPath());layout.create();
+   RootfsLayout layout=new RootfsLayout(getFilesDir().toPath());
+   stage="create installation directory";layout.create();
    long minimum=KaliIso.ISO_BYTES+1024L*1024*1024;
-   long free=Files.getFileStore(layout.base).getUsableSpace();
+   stage="check available storage";
+   long free=layout.base.toFile().getUsableSpace();
    if(free<minimum)throw new IOException("Insufficient free storage for the 4.29 GB Kali ISO download. Need at least "+minimum+" bytes before downloading.");
    publish(new InstallProgress(InstallState.PREFLIGHT,0,0,"Checking storage and preparing official Kali torrent"),0,null);
+   stage="download official Kali torrent";
    iso=new KaliTorrentDownloader().download(layout.downloads,(done,total,speed)->publish(
     new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),speed,null));
+   stage="verify official ISO SHA-256 and inspect image";
    publish(new InstallProgress(InstallState.VERIFYING,0,iso.toFile().length(),"Verifying official Kali SHA-256"),0,null);
    InstallResult result;
+   stage="extract, validate and activate Kali rootfs";
    try(FileChannel channel=FileChannel.open(iso,StandardOpenOption.READ)){
     result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),KaliIso.SHA256,this::publish);
    }
+   stage="save post-install cleanup offer";
    getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().putString("pending_iso_delete",iso.toString()).apply();
    publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs activated at "+result.rootfs),0,iso.toString());
-  }catch(Exception e){publishFailure(e);}
+  }catch(Exception e){publishFailure(stage,e);}
  }
- private void publishFailure(Exception e){
-  String message=e instanceof InterruptedIOException?"Installation cancelled":(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
+ private void publishFailure(String stage,Exception e){
+  StringWriter trace=new StringWriter();
+  e.printStackTrace(new PrintWriter(trace));
+  String message=(e instanceof InterruptedIOException?"Installation cancelled":"Installation failed")
+    +"\nStage: "+stage+"\nCause: "+e.getClass().getName()
+    +(e.getMessage()==null?"":": "+e.getMessage())
+    +"\n\nFull exception:\n"+trace;
   InstallState state=Thread.currentThread().isInterrupted()?InstallState.CANCELLED:InstallState.FAILED;
   publish(new InstallProgress(state,0,0,message),0,null);
  }
