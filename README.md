@@ -14,6 +14,8 @@
 
 - [Architecture](docs/architecture.md)
 - [Rootfs installation and recovery](docs/install.md)
+- [End-to-end system flows: install, loading, boot, services and shutdown](docs/system-flows.md)
+- [Subsystem mapping and independent redesign](docs/subsystem-map.md)
 - [Hardware compatibility and test matrix](docs/hardware.md)
 - [Build, development and verification process](docs/development.md)
 
