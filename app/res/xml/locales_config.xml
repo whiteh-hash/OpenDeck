@@ -1,3 +1,1 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
-
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android"><locale android:name="en"/><locale android:name="es"/><locale android:name="fr"/><locale android:name="de"/><locale android:name="ja"/><locale android:name="ko"/><locale android:name="zh-Hans"/><locale android:name="zh-Hant"/></locale-config>
