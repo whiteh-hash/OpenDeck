@@ -51,7 +51,7 @@ public final class InstallCoordinator {
    if(superblock.getInt(0)!=0x73717368)throw new IOException("ISO live/filesystem.squashfs is not a valid SquashFS image");
    long squashBytes=superblock.getLong(40);
    if(squashBytes<=0||squashBytes>squashfs.size())throw new IOException("Invalid SquashFS size in image");
-   long required=Math.max(8L*1024*1024*1024,Math.addExact(Math.multiplyExact(squashBytes,2L),1024L*1024*1024));
+   long required=Math.max(4L*1024*1024*1024,Math.addExact(Math.multiplyExact(squashBytes,2L),1024L*1024*1024));
    long free=Files.getFileStore(layout.base).getUsableSpace();
    if(free<required)throw new IOException("Insufficient storage: need approximately "+human(required)+" free; available "+human(free)+". Free space and try again.");
    checkCancelled();
