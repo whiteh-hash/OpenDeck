@@ -65,7 +65,7 @@ public final class KaliTorrentDownloader {
             settings.setDhtBootstrapNodes("dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.bt.ouinet.work:6881");
             session.start(new SessionParams(settings));
             appendAlert(alertLog, "OpenDeck network diagnostics: listen_interfaces=" + settings.listenInterfaces()
-                    + "; listen_port=" + session.listenPort() + "; listen_endpoints=" + session.listenEndpoints()
+                    + "; listen_interfaces=" + session.listenInterfaces() + "; listen_endpoints=" + session.listenEndpoints()
                     + "; DHT enabled=" + settings.isEnableDht() + "; DHT running=" + session.isDhtRunning()
                     + "; DHT bootstrap=" + settings.getDhtBootstrapNodes());
             long startedAt = System.nanoTime();
@@ -145,7 +145,7 @@ public final class KaliTorrentDownloader {
                     observer.onProgress(Math.min(KaliIso.ISO_BYTES, lastBytes), KaliIso.ISO_BYTES, 0,
                             peers, seeds, state, diagnostic + "\n" + warning
                             + "\nListen endpoints: " + session.listenEndpoints()
-                            + "; listen port: " + session.listenPort()
+                            + "; configured listen interfaces: " + session.listenInterfaces()
                             + "; DHT running: " + session.isDhtRunning());
                     lastStallReport = now;
                 }
