@@ -1,7 +1,7 @@
 package com.opendeck.app;
 import java.io.*;import java.net.*;import java.nio.file.*;
-public final class ArtifactDownloader {
- public Path download(RootfsManifest manifest,Path destination,DownloadObserver observer)throws IOException{
+public final class ArtifactDownloader implements ArtifactSource {
+ @Override public Path download(RootfsManifest manifest,Path destination,DownloadObserver observer)throws IOException{
   Files.createDirectories(destination.toAbsolutePath().getParent());Path part=destination.resolveSibling(destination.getFileName()+".part");
   long offset=Files.exists(part)?Files.size(part):0;HttpURLConnection c=(HttpURLConnection)manifest.uri.toURL().openConnection();
   c.setConnectTimeout(20000);c.setReadTimeout(30000);c.setInstanceFollowRedirects(false);
