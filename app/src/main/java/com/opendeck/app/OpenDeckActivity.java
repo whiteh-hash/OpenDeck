@@ -64,6 +64,8 @@ public final class OpenDeckActivity extends Activity {
   copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
   if("FAILED".equals(state)||"READY".equals(state)||"CANCELLED".equals(state)){
    install.setEnabled(true);install.setText("FAILED".equals(state)?"Reintentar descarga":"Instalar Kali");cancel.setEnabled(false);
+  }else if("DOWNLOADING".equals(state)||"PREFLIGHT".equals(state)||"VERIFYING".equals(state)||"EXTRACTING".equals(state)){
+   install.setEnabled(false);cancel.setEnabled(true);
   }
  }
  private static String formatProgress(String state,String detail,long done,long total,long speed,int peers,int seeds,String torrentState,String alerts){
