@@ -1,3 +1,1 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
-
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+<resources><string name="app_name">OpenDeck</string><string name="app_subtitle">Kali Linux ARM64 環境</string><string name="status_not_installed">尚未安裝 Kali 根檔案系統。</string><string name="action_install">安裝 Kali Linux</string><string name="action_start">啟動 Linux 工作階段</string><string name="action_stop">停止工作階段</string></resources>

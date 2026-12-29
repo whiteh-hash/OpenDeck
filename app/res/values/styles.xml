@@ -1,3 +1,5 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
-
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+<resources>
+ <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+  <item name="android:fontFamily">sans</item><item name="android:colorAccent">@color/opendeck_accent</item><item name="android:statusBarColor">@color/opendeck_background</item><item name="android:navigationBarColor">@color/opendeck_background</item><item name="android:windowLightStatusBar">false</item><item name="android:windowBackground">@color/opendeck_background</item>
+ </style>
+</resources>
