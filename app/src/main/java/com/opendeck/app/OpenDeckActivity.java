@@ -79,16 +79,19 @@ public final class OpenDeckActivity extends Activity {
   File iso=new File(path);
   try{
    String root=new File(getFilesDir(),"kali/downloads").getCanonicalPath()+File.separator;
-   if(!iso.getCanonicalPath().startsWith(root)||!KaliIso.FILE_NAME.equals(iso.getName())||!iso.isFile())return;
+   if(!iso.getCanonicalPath().startsWith(root)||!KaliIso.FILE_NAME.equals(iso.getName())||!iso.isFile()){clearPendingIsoOffer();return;}
   }catch(Exception e){return;}
   new AlertDialog.Builder(this).setTitle("Kali activado")
    .setMessage("Kali ya está activado. ¿Quieres borrar el ISO descargado para liberar aproximadamente 4,0 GiB?")
-   .setNegativeButton("Conservar ISO",null)
-   .setPositiveButton("Borrar ISO",(d,w)->{if(iso.delete())Toast.makeText(this,"ISO eliminado; Kali permanece instalado.",Toast.LENGTH_LONG).show();else Toast.makeText(this,"No se pudo borrar el ISO.",Toast.LENGTH_LONG).show();})
+   .setNegativeButton("Conservar ISO",(d,w)->clearPendingIsoOffer())
+   .setPositiveButton("Borrar ISO",(d,w)->{boolean deleted=iso.delete();clearPendingIsoOffer();if(deleted)Toast.makeText(this,"ISO eliminado; Kali permanece instalado.",Toast.LENGTH_LONG).show();else Toast.makeText(this,"No se pudo borrar el ISO.",Toast.LENGTH_LONG).show();})
    .show();
  }
- @Override protected void onResume(){super.onResume();IntentFilter f=new IntentFilter(InstallService.ACTION_PROGRESS);if(Build.VERSION.SDK_INT>=33)registerReceiver(updates,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(updates,f);receiverRegistered=true;}
+ @Override protected void onResume(){super.onResume();IntentFilter f=new IntentFilter(InstallService.ACTION_PROGRESS);if(Build.VERSION.SDK_INT>=33)registerReceiver(updates,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(updates,f);receiverRegistered=true;
+  String pending=getSharedPreferences("opendeck_installer",MODE_PRIVATE).getString("pending_iso_delete",null);if(pending!=null)offerIsoDeletion(pending);
+ }
  @Override protected void onPause(){if(receiverRegistered){unregisterReceiver(updates);receiverRegistered=false;}super.onPause();}
+ private void clearPendingIsoOffer(){getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().remove("pending_iso_delete").apply();}
  private void refreshStatus(){File rootfs=new File(getFilesDir(),"kali/rootfs");status.setText(rootfs.isDirectory()?"Kali rootfs exists. Runtime readiness is separate.":"Kali rootfs is not installed.");}
  private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
  private static String safe(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
