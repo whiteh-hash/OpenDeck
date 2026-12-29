@@ -10,5 +10,8 @@
   <service android:name=".RuntimeService" android:exported="false" android:foregroundServiceType="specialUse">
    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Persistent Linux user session managed by OpenDeck"/>
   </service>
+  <service android:name=".InstallService" android:exported="false" android:foregroundServiceType="specialUse">
+   <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated extraction and verification of a selected Kali Linux ISO"/>
+  </service>
  </application>
 </manifest>

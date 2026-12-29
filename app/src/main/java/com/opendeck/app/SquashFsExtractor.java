@@ -1,6 +1,7 @@
 package com.opendeck.app;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -178,11 +179,13 @@ public final class SquashFsExtractor {
     }
 
     private void directory(Inode dir, Path path, int depth) throws IOException {
+        checkCancelled();
         if (depth > MAX_DEPTH) throw new IOException("Directory tree is too deep");
         long remaining = dir.size - 3;
         if (remaining <= 0) return;
         Metadata m = new Metadata(directoryTable + dir.listingBlock, dir.listingOffset);
         while (remaining > 0) {
+            checkCancelled();
             long count = m.u32() + 1;
             long inodeBlock = m.u32();
             m.u32();
@@ -205,6 +208,7 @@ public final class SquashFsExtractor {
     }
 
     private void entry(Inode i, Path out, int depth) throws IOException {
+        checkCancelled();
         if (++entries > maxEntries) throw new IOException("Entry limit exceeded");
         if (i.isDirectory()) {
             if (!directories.add(i.number)) throw new IOException("Directory loop");
@@ -235,6 +239,10 @@ public final class SquashFsExtractor {
         }
     }
 
+    private static void checkCancelled() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Installation cancelled");
+    }
+
     private void count(long bytes) throws IOException {
         written += bytes;
         if (written > maxBytes) throw new IOException("Expanded rootfs exceeds size limit");
@@ -246,6 +254,7 @@ public final class SquashFsExtractor {
             long left = i.size;
             long position = i.start;
             for (int raw : i.blocks) {
+                checkCancelled();
                 int expected = (int) Math.min(left, blockSize);
                 int stored = raw & 0xffffff;
                 byte[] data = stored == 0 ? new byte[expected] : block(position, raw);
