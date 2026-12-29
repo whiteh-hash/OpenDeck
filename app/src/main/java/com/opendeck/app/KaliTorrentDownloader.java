@@ -6,6 +6,11 @@ import org.libtorrent4j.SettingsPack;
 import org.libtorrent4j.TorrentHandle;
 import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.TorrentStatus;
+import org.libtorrent4j.AlertListener;
+import org.libtorrent4j.alerts.Alert;
+import org.libtorrent4j.alerts.TrackerErrorAlert;
+import org.libtorrent4j.alerts.TrackerWarningAlert;
+import org.libtorrent4j.alerts.TorrentErrorAlert;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -23,7 +28,7 @@ import java.util.Locale;
 /** Resumable official Kali Live ARM64 torrent download. */
 public final class KaliTorrentDownloader {
     public interface Progress {
-        void onProgress(long completed, long total, long bytesPerSecond);
+        void onProgress(long completed, long total, long bytesPerSecond, int peers, int seeds, String torrentState, String trackerAlerts);
     }
 
     private static final int MAX_TORRENT_BYTES = 2 * 1024 * 1024;
@@ -47,37 +52,65 @@ public final class KaliTorrentDownloader {
 
         SessionManager session = new SessionManager();
         TorrentHandle[] active = new TorrentHandle[1];
+        StringBuilder alertLog = new StringBuilder();
+        AlertListener alertListener = new AlertListener() {
+            @Override public int[] types() { return null; }
+            @Override public void alert(Alert<?> alert) {
+                if (alert instanceof TrackerErrorAlert || alert instanceof TrackerWarningAlert ||
+                        alert instanceof TorrentErrorAlert) {
+                    synchronized (alertLog) {
+                        String line = alert.what() + ": " + alert.message();
+                        if (alertLog.length() > 6000) alertLog.delete(0, alertLog.length() - 6000);
+                        alertLog.append(line).append('\n');
+                    }
+                }
+            }
+        };
+        session.addListener(alertListener);
         try {
             SettingsPack settings = new SettingsPack();
-            settings.setEnableDht(false);
+            settings.setEnableDht(true);
             settings.setEnableLsd(false);
             session.start(new SessionParams(settings));
-            session.download(info, downloadDirectory.toFile());
-
+            long startedAt = System.nanoTime();
             long lastBytes = 0;
-            long lastTime = System.nanoTime();
+            long lastTime = startedAt;
             long lastReport = 0;
+            long noPeersSince = startedAt;
+            long noDataSince = startedAt;
+            session.download(info, downloadDirectory.toFile());
             while (true) {
                 checkCancelled();
                 TorrentHandle handle = session.find(info.infoHash());
+                long now = System.nanoTime();
+                TorrentStatus status = null;
+                long current = lastBytes;
+                long rate = 0;
+                int peers = 0, seeds = 0;
+                String state = "ADDING_TORRENT";
                 if (handle != null && handle.isValid()) {
                     active[0] = handle;
-                    TorrentStatus status = handle.status(true);
-                    if (status.errorCode().isError()) throw new IOException("BitTorrent error: " + status.errorCode().getMessage());
-                    long now = System.nanoTime();
+                    status = handle.status(true);
+                    state = status.state().name();
+                    if (status.errorCode().isError()) {
+                        throw new IOException("BitTorrent error: " + status.errorCode().getMessage() + alertSnapshot(alertLog));
+                    }
                     long elapsed = Math.max(1L, now - lastTime);
-                    long current = status.totalWantedDone();
-                    long rate = status.downloadRate();
-                    if (rate <= 0 && current > lastBytes) {
-                        rate = (long) ((current - lastBytes) * 1_000_000_000d / elapsed);
-                    }
-                    if (observer != null && (now - lastReport >= 500_000_000L || status.isSeeding())) {
-                        observer.onProgress(Math.min(KaliIso.ISO_BYTES, current),
-                                KaliIso.ISO_BYTES, Math.max(0, rate));
-                        lastReport = now;
-                    }
+                    current = status.totalWantedDone();
+                    rate = Math.max(0, status.downloadRate());
+                    peers = status.numPeers();
+                    seeds = status.numSeeds();
+                    if (rate <= 0 && current > lastBytes) rate = (long) ((current - lastBytes) * 1_000_000_000d / elapsed);
+                    if (current > lastBytes) noDataSince = now;
+                    if (peers > 0) noPeersSince = 0;
+                    else if (noPeersSince == 0) noPeersSince = now;
                     lastBytes = current;
                     lastTime = now;
+                    if (observer != null && (now - lastReport >= 500_000_000L || status.isSeeding())) {
+                        observer.onProgress(Math.min(KaliIso.ISO_BYTES, current), KaliIso.ISO_BYTES,
+                                Math.max(0, rate), peers, seeds, state, alertSnapshot(alertLog));
+                        lastReport = now;
+                    }
                     if (status.isSeeding() || status.isFinished()) {
                         // Remove the torrent before returning: no seeding after completion.
                         session.remove(handle);
@@ -86,13 +119,26 @@ public final class KaliTorrentDownloader {
                         if (Files.size(iso) != KaliIso.ISO_BYTES) {
                             throw new IOException("Torrent completed but ISO length is incorrect");
                         }
-                        if (observer != null) observer.onProgress(KaliIso.ISO_BYTES, KaliIso.ISO_BYTES, 0);
+                        if (observer != null) observer.onProgress(KaliIso.ISO_BYTES, KaliIso.ISO_BYTES, 0,
+                                peers, seeds, state, alertSnapshot(alertLog));
                         return iso;
                     }
+                } else if (observer != null && now - lastReport >= 500_000_000L) {
+                    observer.onProgress(Math.min(KaliIso.ISO_BYTES, lastBytes), KaliIso.ISO_BYTES, 0,
+                            0, 0, state, alertSnapshot(alertLog));
+                    lastReport = now;
+                }
+                String diagnostic = alertSnapshot(alertLog);
+                if (noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L) {
+                    throw new IOException("No connected peers for 60 seconds. Tracker/DHT did not find peers." + diagnostic);
+                }
+                if (now - noDataSince >= 60_000_000_000L) {
+                    throw new IOException("No download data received for 60 seconds." + diagnostic);
                 }
                 sleep(500);
             }
         } finally {
+            session.removeListener(alertListener);
             // Removing a torrent without delete-files preserves partial pieces for resume.
             TorrentHandle handle = active[0];
             if (handle != null && handle.isValid()) {
@@ -145,6 +191,13 @@ public final class KaliTorrentDownloader {
         } finally {
             connection.disconnect();
             Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static String alertSnapshot(StringBuilder log) {
+        synchronized (log) {
+            return log.length() == 0 ? "\nTracker alerts: none received yet."
+                    : "\nTracker/libtorrent alerts:\n" + log.toString();
         }
     }
 
