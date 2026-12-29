@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
@@ -24,11 +25,22 @@ import org.tukaani.xz.XZInputStream;
 public final class SafeTarExtractor {
     private final long maxBytes;
     private final int maxEntries;
+    private final HardLinkCreator hardLinkCreator;
+
+    interface HardLinkCreator {
+        void create(Path link, Path target) throws IOException;
+    }
 
     public SafeTarExtractor(long bytes, int entries) {
+        this(bytes, entries, Files::createLink);
+    }
+
+    SafeTarExtractor(long bytes, int entries, HardLinkCreator creator) {
         if (bytes <= 0 || entries <= 0) throw new IllegalArgumentException();
+        if (creator == null) throw new IllegalArgumentException("creator");
         maxBytes = bytes;
         maxEntries = entries;
+        hardLinkCreator = creator;
     }
 
     public void extractXz(Path archive, Path destination) throws IOException {
@@ -88,7 +100,7 @@ public final class SafeTarExtractor {
             }
         }
 
-        materializeHardLinks(root, hardLinks);
+        written = materializeHardLinks(root, hardLinks, written);
         materializeSymbolicLinks(root, symbolicLinks);
     }
 
@@ -143,7 +155,7 @@ public final class SafeTarExtractor {
         return targetPath;
     }
 
-    private static void materializeHardLinks(Path root, List<LinkEntry> links) throws IOException {
+    private long materializeHardLinks(Path root, List<LinkEntry> links, long written) throws IOException {
         List<LinkEntry> pending = new ArrayList<>(links);
         boolean madeProgress;
         do {
@@ -155,7 +167,16 @@ public final class SafeTarExtractor {
                 ensureNoSymlinkParents(root, target);
                 if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
                     Files.createDirectories(link.path.getParent());
-                    Files.createLink(link.path, target);
+                    try {
+                        hardLinkCreator.create(link.path, target);
+                    } catch (IOException | UnsupportedOperationException | SecurityException linkFailure) {
+                        long copyBytes = Files.size(target);
+                        if (copyBytes > maxBytes - written) {
+                            throw new IOException("Expanded rootfs exceeds size limit while copying hard link", linkFailure);
+                        }
+                        Files.copy(target, link.path, StandardCopyOption.COPY_ATTRIBUTES);
+                        written += copyBytes;
+                    }
                     pending.remove(i);
                     madeProgress = true;
                 } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
@@ -167,6 +188,7 @@ public final class SafeTarExtractor {
             }
         } while (madeProgress && !pending.isEmpty());
         if (!pending.isEmpty()) throw new IOException("Unresolved or unsafe archive hard link: " + pending.get(0).target);
+        return written;
     }
 
     private static void materializeSymbolicLinks(Path root, List<LinkEntry> links) throws IOException {
