@@ -1,26 +1,36 @@
 # OpenDeck
 
-**OpenDeck is an independent project.** It is being developed as a native Android application and runtime for bringing a Kali Linux ARM64 environment to Android devices.
+**OpenDeck is an independent Android project for running a Kali Linux ARM64 userland on Android.** It is not a Windows compatibility layer, a virtual machine, or a Linux kernel replacement.
 
-## Project direction
+## Technical direction
 
-OpenDeck owns its architecture, implementation, roadmap, branding, and engineering decisions. Its goal is to provide a carefully integrated Linux environment on Android, including lifecycle and session management, root filesystem installation and maintenance, terminal access, and (where supported and validated) graphical, audio, input, and device integration.
+- Android remains the host OS and supplies the Linux kernel, process isolation by app UID, device APIs, graphics, audio and network connectivity.
+- Kali supplies the ARM64 userland and packages.
+- The first runtime backend is planned around PRoot for unrooted devices. PRoot is not a kernel or a VM, and its performance and compatibility limits are explicit.
+- Rootfs installation is designed to be signed, hash-verified, staged, validated and recoverable.
+- Terminal and session lifecycle are the first product milestones. Graphical desktop, GPU, audio and advanced device access are separate capabilities and remain experimental until tested on real hardware.
 
-The implementation must target Linux and Kali Linux ARM64. It must not import PocketNT's Windows/NT execution model, kernel, drivers, loader, or userland.
+## Architecture and engineering documents
 
-## Repository organization
+- [Architecture](docs/architecture.md)
+- [Rootfs installation and recovery](docs/install.md)
+- [Hardware compatibility and test matrix](docs/hardware.md)
+- [Build, development and verification process](docs/development.md)
 
-The repository currently contains an initial architecture scaffold. Its directory layout was informed by a structural study of PocketNT, but OpenDeck is not a fork, port, derivative implementation, or rebranded version of PocketNT. The scaffold is an organizational starting point only; all OpenDeck code and subsystem designs are to be developed for this project's own requirements.
+## Repository status
 
-## Engineering principles
+The current repository is a **structural scaffold**, not a working application. Its path layout was informed by a structural study of PocketNT, but OpenDeck is independently designed and implemented. The earlier tree replication reused a placeholder blob across many paths; those paths do not contain PocketNT source code and must not be mistaken for working modules.
 
-- **Independent implementation:** OpenDeck code, interfaces, and architecture are designed for OpenDeck.
-- **Linux-first:** target Kali Linux ARM64 and Android integration; do not assume Windows compatibility layers.
-- **Evidence-based support:** hardware, graphics acceleration, audio, networking, isolation, and performance claims require testing on supported devices.
-- **Explicit limitations:** distinguish implemented features from prototypes, placeholders, and planned work.
-- **Security and maintainability:** treat rootfs lifecycle, permissions, updates, process management, and data boundaries as core engineering concerns.
+The architecture documents are design specifications. No APK, runtime backend, Kali rootfs installer, GUI bridge, GPU bridge or device compatibility claim is considered implemented until code is present, CI passes and device evidence is recorded.
 
-## Project status
+## Project boundaries
 
-This repository is at the initial structure/scaffolding stage. The presence of a directory or placeholder does not mean its subsystem is implemented or functional. Feature status must be established by source code, tests, and reproducible device validation.
+- Target: Kali Linux ARM64 userland on Android ARM64.
+- Not in scope: PocketNT's Windows/NT kernel, Windows loader, Windows drivers, Windows userland or Windows application compatibility.
+- No claim of root access from inside PRoot.
+- No claim of raw networking, monitor mode, packet injection, GPU acceleration, Wayland integration or audio support without capability detection and device testing.
+- No silent access to shared phone storage; user-granted Storage Access Framework access only.
 
+## Verification policy
+
+Every feature must be labelled as designed, prototype, implemented, tested on a named device, blocked or unsupported. A directory, placeholder, diagram or design document is not evidence of implementation.
