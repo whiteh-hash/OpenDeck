@@ -22,11 +22,13 @@ public final class OpenDeckActivity extends Activity {
  private final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){
   String state=i.getStringExtra(InstallService.EXTRA_STATE),detail=i.getStringExtra(InstallService.EXTRA_DETAIL);
   long done=i.getLongExtra(InstallService.EXTRA_DONE,0),total=i.getLongExtra(InstallService.EXTRA_TOTAL,0),speed=i.getLongExtra(InstallService.EXTRA_SPEED,0);
-  progressText.setText((state==null?"":state+" · ")+(detail==null?"":detail)+(speed>0?" · "+humanRate(speed):""));
-  progress.setIndeterminate(total<=0);if(total>0)progress.setProgress((int)Math.min(100,done*100/total));
+  int peers=i.getIntExtra(InstallService.EXTRA_PEERS,0),seeds=i.getIntExtra(InstallService.EXTRA_SEEDS,0);
+  String torrentState=i.getStringExtra(InstallService.EXTRA_TORRENT_STATE),alerts=i.getStringExtra(InstallService.EXTRA_TRACKER_ALERTS);
+  progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds,torrentState,alerts));
+  progress.setIndeterminate(total<=0);if(total>0)progress.setProgress((int)Math.min(1000,done*1000/total));
   copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
   if("READY".equals(state)||"FAILED".equals(state)||"CANCELLED".equals(state)){
-   install.setEnabled(true);selectedInstall.setEnabled(selectedUri!=null);cancel.setEnabled(false);refreshStatus();
+   install.setEnabled(true);install.setText("FAILED".equals(state)?"Reintentar descarga":"Instalar Kali");selectedInstall.setEnabled(selectedUri!=null);cancel.setEnabled(false);refreshStatus();
    String path=i.getStringExtra(InstallService.EXTRA_ISO_PATH);if("READY".equals(state)&&path!=null)offerIsoDeletion(path);
   }
  }};
@@ -41,13 +43,40 @@ public final class OpenDeckActivity extends Activity {
   TextView checksum=new TextView(this);checksum.setText("SHA-256 oficial Kali 2026.4 ARM64:\n"+KaliIso.SHA256);root.addView(checksum);
   selectedInstall=new Button(this);selectedInstall.setText("Instalar ISO seleccionado");selectedInstall.setEnabled(false);selectedInstall.setVisibility(View.GONE);root.addView(selectedInstall);selectedInstall.setOnClickListener(v->startSelectedIsoInstall());
   cancel=new Button(this);cancel.setText("Cancelar instalación");cancel.setEnabled(false);root.addView(cancel);cancel.setOnClickListener(v->{startService(new Intent(this,InstallService.class).setAction(InstallService.ACTION_CANCEL));cancel.setEnabled(false);});
-  progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);root.addView(progress);
+  progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);root.addView(progress);
   progressText=new TextView(this);root.addView(progressText);
   copyError=new Button(this);copyError.setText("Copiar error completo");copyError.setVisibility(View.GONE);root.addView(copyError);
   copyError.setOnClickListener(v->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("OpenDeck installation error",progressText.getText()));Toast.makeText(this,"Error copiado",Toast.LENGTH_SHORT).show();});
   setContentView(root);
   try{new InstallRecovery().recover(new RootfsLayout(getFilesDir().toPath()));}catch(Exception e){status.setText("Recovery error: "+safe(e));}
   refreshStatus();
+  restoreLastProgress();
+ }
+ private void restoreLastProgress(){
+  android.content.SharedPreferences p=getSharedPreferences("opendeck_installer",MODE_PRIVATE);
+  String state=p.getString("last_state",null);if(state==null)return;
+  long done=p.getLong("last_done",0),total=p.getLong("last_total",0),speed=p.getLong("last_speed",0);
+  int peers=p.getInt("last_peers",0),seeds=p.getInt("last_seeds",0);
+  String detail=p.getString("last_detail",""),torrentState=p.getString("last_torrent_state",""),alerts=p.getString("last_tracker_alerts","");
+  progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds,torrentState,alerts));
+  progress.setIndeterminate(total<=0 && !("FAILED".equals(state)||"READY".equals(state)||"CANCELLED".equals(state)));
+  if(total>0)progress.setProgress((int)Math.min(1000,done*1000/total));
+  copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
+  if("FAILED".equals(state)||"READY".equals(state)||"CANCELLED".equals(state)){
+   install.setEnabled(true);install.setText("FAILED".equals(state)?"Reintentar descarga":"Instalar Kali");cancel.setEnabled(false);
+  }
+ }
+ private static String formatProgress(String state,String detail,long done,long total,long speed,int peers,int seeds,String torrentState,String alerts){
+  StringBuilder b=new StringBuilder();
+  if(state!=null)b.append(state).append(" · ");
+  if(total>0)b.append(String.format(java.util.Locale.ROOT,"%.1f%% · %.2f MB / %.2f MB",Math.min(100d,done*100d/total),done/1000000d,total/1000000d));
+  else b.append("0.0% · 0.00 MB / 0.00 MB");
+  b.append(" · ").append(String.format(java.util.Locale.ROOT,"%.2f MB/s",speed/1000000d));
+  b.append(" · Peers: ").append(peers).append(" · Seeds: ").append(seeds);
+  b.append(" · Torrent: ").append(torrentState==null||torrentState.isEmpty()?"starting":torrentState);
+  if(detail!=null&&!detail.isEmpty())b.append("\n").append(detail);
+  if(alerts!=null&&!alerts.isEmpty())b.append("\n").append(alerts);
+  return b.toString();
  }
  private void confirmNetworkAndInstall(){
   ConnectivityManager cm=getSystemService(ConnectivityManager.class);
@@ -92,6 +121,7 @@ public final class OpenDeckActivity extends Activity {
    .show();
  }
  @Override protected void onResume(){super.onResume();IntentFilter f=new IntentFilter(InstallService.ACTION_PROGRESS);if(Build.VERSION.SDK_INT>=33)registerReceiver(updates,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(updates,f);receiverRegistered=true;
+  restoreLastProgress();
   String pending=getSharedPreferences("opendeck_installer",MODE_PRIVATE).getString("pending_iso_delete",null);if(pending!=null)offerIsoDeletion(pending);
  }
  @Override protected void onPause(){if(receiverRegistered){unregisterReceiver(updates);receiverRegistered=false;}super.onPause();}
