@@ -12,7 +12,8 @@ import java.util.function.Consumer;
 public final class InstallCoordinator {
  private final RootfsLayout layout; private final SquashFsExtractor extractor; private final RootfsValidator validator; private final ArtifactSource downloader; private final Architecture hostArchitecture; private final Sha256Verifier verifier;
  private final AtomicRootfsActivator activator; private final InstallJournal journal;
- public InstallCoordinator(RootfsLayout l){this(l,new ArtifactDownloader(),Architecture.detect());}\n public InstallCoordinator(RootfsLayout l,ArtifactSource source,Architecture architecture){layout=l;downloader=source;hostArchitecture=architecture;verifier=new Sha256Verifier();extractor=new SquashFsExtractor(16L*1024*1024*1024,500000);validator=new RootfsValidator();activator=new AtomicRootfsActivator();journal=new InstallJournal(l.journal);}
+ public InstallCoordinator(RootfsLayout l){this(l,new ArtifactDownloader(),Architecture.detect());}
+ public InstallCoordinator(RootfsLayout l,ArtifactSource source,Architecture architecture){layout=l;downloader=source;hostArchitecture=architecture;verifier=new Sha256Verifier();extractor=new SquashFsExtractor(16L*1024*1024*1024,500000);validator=new RootfsValidator();activator=new AtomicRootfsActivator();journal=new InstallJournal(l.journal);}
 
  /** Retained downloader-based API for existing integrations and regression tests. */
  public InstallResult install(InstallPlan plan,Consumer<InstallProgress> observer)throws IOException{

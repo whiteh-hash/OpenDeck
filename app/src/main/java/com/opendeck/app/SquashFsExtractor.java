@@ -28,7 +28,8 @@ public final class SquashFsExtractor {
     private int blockSize;
     private long inodeTable, directoryTable, fragmentTable, fragmentCount;
     private long written;
-    private int entries;\n    private java.util.function.LongConsumer progressObserver;
+    private int entries;
+    private java.util.function.LongConsumer progressObserver;
     private final Map<Long, Path> files = new HashMap<>();
     private final Set<Long> directories = new HashSet<>();
 
