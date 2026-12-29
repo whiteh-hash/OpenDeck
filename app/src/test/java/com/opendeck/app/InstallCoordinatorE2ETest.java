@@ -1,51 +1,90 @@
 package com.opendeck.app;
 
 import org.junit.Test;
-import static org.junit.Assert.*;
-import java.io.*;
-import java.net.URI;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
-import org.apache.commons.compress.archivers.tar.*;
-import org.tukaani.xz.*;
+import java.net.URI;
+import java.util.EnumSet;
+import static org.junit.Assert.*;
 
 public class InstallCoordinatorE2ETest {
- private static byte[] fakeArm64Elf(){
-  byte[] b=new byte[64];b[0]=0x7f;b[1]='E';b[2]='L';b[3]='F';b[4]=2;b[5]=1;b[6]=1;b[18]=(byte)183;b[19]=0;return b;
- }
- private static byte[] makeRootfsArchive()throws Exception{
-  ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-  try(XZOutputStream xz=new XZOutputStream(bytes,new LZMA2Options());TarArchiveOutputStream tar=new TarArchiveOutputStream(xz)){
-   byte[] elf=fakeArm64Elf();
-   for(String name:new String[]{"bin/sh","usr/bin/env","usr/bin/dpkg"}){
-    TarArchiveEntry e=new TarArchiveEntry(name);e.setSize(elf.length);e.setMode(0755);tar.putArchiveEntry(e);tar.write(elf);tar.closeArchiveEntry();
-   }
-   tar.finish();
-  }
-  return bytes.toByteArray();
- }
- private static String sha256(byte[] data)throws Exception{
-  byte[] digest=MessageDigest.getInstance("SHA-256").digest(data);StringBuilder out=new StringBuilder();
-  for(byte b:digest)out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return out.toString();
- }
- @Test public void completeInstallDownloadsVerifiesExtractsValidatesAndActivates()throws Exception{
-  byte[] archive=makeRootfsArchive();Path temp=Files.createTempDirectory("opendeck-e2e");
-  RootfsLayout layout=new RootfsLayout(temp);
-  ArtifactSource localSource=(manifest,destination,observer)->{
-   Files.createDirectories(destination.getParent());Files.copy(writeArchive(temp,archive),destination,StandardCopyOption.REPLACE_EXISTING);
-   if(observer!=null)observer.onProgress(archive.length,archive.length);return destination;
-  };
-  RootfsManifest manifest=new RootfsManifest(URI.create("https://unit.test/kali-rootfs.tar.xz"),sha256(archive),archive.length);
-  InstallCoordinator coordinator=new InstallCoordinator(layout,localSource,Architecture.ARM64);
-  java.util.List<InstallProgress> events=new java.util.ArrayList<>();
-  InstallResult result=coordinator.install(new InstallPlan(manifest),events::add);
-  assertTrue(Files.isRegularFile(result.rootfs.resolve("bin/sh")));
-  assertTrue(Files.isRegularFile(result.rootfs.resolve("usr/bin/dpkg")));
-  assertEquals(InstallState.READY,new InstallJournal(layout.journal).read());
-  assertTrue(events.stream().anyMatch(e->e.state==InstallState.VERIFYING));
-  assertTrue(events.stream().anyMatch(e->e.state==InstallState.EXTRACTING));
-  assertTrue(events.stream().anyMatch(e->e.state==InstallState.ACTIVATING));
-  AtomicRootfsActivator.deleteTree(temp);
- }
- private static Path writeArchive(Path dir,byte[] data)throws IOException{Path p=dir.resolve("fixture.tar.xz");Files.write(p,data);return p;}
+    private static byte[] fakeArm64Elf() {
+        byte[] bytes = new byte[64];
+        bytes[0] = 0x7f; bytes[1] = 'E'; bytes[2] = 'L'; bytes[3] = 'F';
+        bytes[4] = 2; bytes[5] = 1; bytes[6] = 1;
+        bytes[18] = (byte) 183; bytes[19] = 0;
+        return bytes;
+    }
+
+    private static void command(String... args) throws Exception {
+        Process process = new ProcessBuilder(args).redirectErrorStream(true).start();
+        byte[] output = process.getInputStream().readAllBytes();
+        int status = process.waitFor();
+        assertEquals("Command failed (" + String.join(" ", args) + "):\n"
+                + new String(output, StandardCharsets.UTF_8), 0, status);
+    }
+
+    private static Path makeLiveIso(Path temp) throws Exception {
+        Path rootfs = Files.createDirectories(temp.resolve("synthetic-kali-rootfs"));
+        byte[] elf = fakeArm64Elf();
+        for (String name : new String[]{"bin/sh", "usr/bin/env", "usr/bin/dpkg"}) {
+            Path file = rootfs.resolve(name);
+            Files.createDirectories(file.getParent());
+            Files.write(file, elf);
+            Files.setPosixFilePermissions(file, EnumSet.of(
+                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE, PosixFilePermission.GROUP_READ,
+                    PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_READ,
+                    PosixFilePermission.OTHERS_EXECUTE));
+        }
+        Path squash = temp.resolve("filesystem.squashfs");
+        command("mksquashfs", rootfs.toString(), squash.toString(),
+                "-noappend", "-no-progress", "-comp", "gzip", "-b", "131072");
+        Path isoRoot = Files.createDirectories(temp.resolve("iso-root/live"));
+        Files.copy(squash, isoRoot.resolve("filesystem.squashfs"));
+        Path iso = temp.resolve("kali-live-arm64.iso");
+        command("xorriso", "-as", "mkisofs", "-quiet", "-R", "-J",
+                "-o", iso.toString(), temp.resolve("iso-root").toString());
+        return iso;
+    }
+
+    private static String sha256(Path file) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
+        StringBuilder out = new StringBuilder();
+        for (byte value : digest) out.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
+        return out.toString();
+    }
+
+    @Test public void installDownloadsIsoReadsLiveSquashfsValidatesAndActivates() throws Exception {
+        Path temp = Files.createTempDirectory("opendeck-iso-install-e2e");
+        try {
+            Path iso = makeLiveIso(temp);
+            RootfsLayout layout = new RootfsLayout(temp.resolve("app-data"));
+            ArtifactSource localSource = (manifest, destination, observer) -> {
+                Files.createDirectories(destination.getParent());
+                Files.copy(iso, destination, StandardCopyOption.REPLACE_EXISTING);
+                if (observer != null) observer.onProgress(Files.size(iso), Files.size(iso));
+                return destination;
+            };
+            RootfsManifest manifest = new RootfsManifest(
+                    URI.create("https://unit.test/kali-live-arm64.iso"), sha256(iso), Files.size(iso));
+            InstallCoordinator coordinator = new InstallCoordinator(layout, localSource, Architecture.ARM64);
+            java.util.List<InstallProgress> events = new java.util.ArrayList<>();
+            InstallResult result = coordinator.install(new InstallPlan(manifest), events::add);
+
+            assertTrue(Files.isExecutable(result.rootfs.resolve("bin/sh")));
+            assertTrue(Files.isRegularFile(result.rootfs.resolve("usr/bin/dpkg")));
+            assertEquals(InstallState.READY, new InstallJournal(layout.journal).read());
+            assertTrue(events.stream().anyMatch(e -> e.state == InstallState.VERIFYING));
+            assertTrue(events.stream().anyMatch(e -> e.state == InstallState.EXTRACTING));
+            assertTrue(events.stream().anyMatch(e -> e.state == InstallState.ACTIVATING));
+            assertTrue("ISO should be retained as the downloaded source",
+                    Files.isRegularFile(layout.downloads.resolve("kali-live-arm64.iso")));
+        } finally {
+            AtomicRootfsActivator.deleteTree(temp);
+        }
+    }
 }
