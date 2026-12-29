@@ -56,6 +56,7 @@ public final class InstallService extends Service {
    try(FileChannel channel=FileChannel.open(iso,StandardOpenOption.READ)){
     result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),KaliIso.SHA256,this::publish);
    }
+   getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().putString("pending_iso_delete",iso.toString()).apply();
    publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs activated at "+result.rootfs),0,iso.toString());
   }catch(Exception e){publishFailure(e);}
  }
