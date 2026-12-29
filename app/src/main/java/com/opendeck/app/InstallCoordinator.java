@@ -39,7 +39,7 @@ public final class InstallCoordinator {
   layout.create();
   try(OperationLock lock=OperationLock.acquire(layout.base.resolve("install.lock"))){
    checkCancelled();emit(observer,InstallState.PREFLIGHT,0,0,"Checking ARM64 device and available storage");
-   if(Architecture.detect()!=Architecture.ARM64)throw new IOException("Kali Live ARM64 requires an ARM64 Android device");
+   if(hostArchitecture!=Architecture.ARM64)throw new IOException("Kali Live ARM64 requires an ARM64 Android device");
    if(iso.size()<2048L*32)throw new IOException("Selected file is too small to be a Kali Live ISO");
    journal.write(InstallState.VERIFYING,"official Kali Live ARM64 ISO SHA-256");
    emit(observer,InstallState.VERIFYING,0,iso.size(),"Verifying official SHA-256");
