@@ -63,6 +63,7 @@ public final class KaliTorrentDownloader {
                 if (handle != null && handle.isValid()) {
                     active[0] = handle;
                     TorrentStatus status = handle.status(true);
+                    if (status.errorCode().isError()) throw new IOException("BitTorrent error: " + status.errorCode().getMessage());
                     long now = System.nanoTime();
                     long elapsed = Math.max(1L, now - lastTime);
                     long current = status.totalWantedDone();
