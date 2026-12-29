@@ -18,7 +18,7 @@ public class CoreContractTest {
   j.write(InstallState.VALIDATING,"test");assertEquals(InstallState.VALIDATING,j.read());AtomicRootfsActivator.deleteTree(dir);
  }
  @Test public void sha256MatchesKnownContent()throws Exception{
-  Path f=Files.createTempFile("opendeck-sha",".txt");Files.writeString(f,"abc");
+  Path f=Files.createTempFile("opendeck-sha",".txt");Files.write(f,"abc".getBytes(java.nio.charset.StandardCharsets.UTF_8));
   assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",new Sha256Verifier().digest(f));Files.delete(f);
  }
  @Test public void prootBuilderRejectsTraversal()throws Exception{

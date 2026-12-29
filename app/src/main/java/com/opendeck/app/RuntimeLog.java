@@ -1,3 +1,3 @@
 package com.opendeck.app;
-import java.io.*;import java.nio.file.*;import java.time.Instant;
-public final class RuntimeLog {private final Path file;public RuntimeLog(Path p){file=p;}public synchronized void append(String level,String message)throws IOException{Files.createDirectories(file.toAbsolutePath().getParent());String line=Instant.now()+" "+level+" "+message.replace("\n"," ")+"\n";Files.writeString(file,line,StandardOpenOption.CREATE,StandardOpenOption.APPEND);}}
+import java.io.*;import java.nio.file.*;import java.nio.charset.StandardCharsets;import java.time.Instant;
+public final class RuntimeLog {private final Path file;public RuntimeLog(Path p){file=p;}public synchronized void append(String level,String message)throws IOException{Files.createDirectories(file.toAbsolutePath().getParent());String line=Instant.now()+" "+level+" "+message.replace("\n"," ")+"\n";Files.write(file,line.getBytes(StandardCharsets.UTF_8),StandardOpenOption.CREATE,StandardOpenOption.APPEND);}}
