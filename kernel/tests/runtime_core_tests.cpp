@@ -51,7 +51,8 @@ static void test_proot_argv_and_validation() {
     require(argv[7] == "--", "PRoot command separator missing");
     require(argv[8] == "/usr/bin/env", "guest env executable missing");
     require(argv[9] == "-i", "environment must be cleared before setting guest variables");
-    require(argv.back() == "safe", "guest argv must remain separated");
+    require(argv[17] == "-c", "guest command option must remain a distinct argument");
+    require(argv[18] == "printf '%s' safe", "guest command text must remain a single argument");
 
     spec.working_directory = "/root/../../outside";
     bool rejected = false;
