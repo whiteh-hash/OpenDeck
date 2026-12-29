@@ -87,4 +87,19 @@ public class InstallCoordinatorE2ETest {
             AtomicRootfsActivator.deleteTree(temp);
         }
     }
+    @Test public void selectedIsoIsReadFromSeekableSourceWithoutCopyingItToDownloads() throws Exception {
+        Path temp = Files.createTempDirectory("opendeck-selected-iso");
+        try {
+            Path iso = makeLiveIso(temp);
+            RootfsLayout layout = new RootfsLayout(temp.resolve("private-app-data"));
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(iso, StandardOpenOption.READ)) {
+                InstallResult result = new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel), sha256(iso), null);
+                assertTrue(Files.isExecutable(result.rootfs.resolve("bin/sh")));
+                assertFalse("Selected ISO must not be copied into app downloads", Files.exists(layout.downloads.resolve("kali-live-arm64.iso")));
+            }
+        } finally {
+            AtomicRootfsActivator.deleteTree(temp);
+        }
+    }
+
 }
