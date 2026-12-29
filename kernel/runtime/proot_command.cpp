@@ -95,6 +95,9 @@ std::vector<std::string> ProotCommandBuilder::build(const RuntimeSpec& spec) {
 
     for (const auto& mount : spec.bind_mounts) {
         const std::string host = canonical_existing(mount.host_path, "bind source");
+        if (host.find(':') != std::string::npos) {
+            throw std::invalid_argument("bind source path cannot contain ':'");
+        }
         if (!safe_guest_path(mount.guest_path)) {
             throw std::invalid_argument("bind target must be a normalized absolute guest path");
         }
