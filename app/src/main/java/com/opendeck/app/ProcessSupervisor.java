@@ -1,0 +1,2 @@
+package com.opendeck.app;
+public final class ProcessSupervisor {private ProcessSupervisor(){}public static long spawn(java.util.List<String> argv)throws RuntimeFailure{return NativeRuntime.spawn(argv);}public static int waitFor(long pid)throws RuntimeFailure{return NativeRuntime.waitFor(pid);}public static void signalGroup(long pid,int signal)throws RuntimeFailure{NativeRuntime.signal(pid,signal);}}

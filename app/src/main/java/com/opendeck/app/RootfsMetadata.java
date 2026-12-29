@@ -1,0 +1,3 @@
+package com.opendeck.app;
+import java.io.IOException;import java.nio.file.*;
+public final class RootfsMetadata {public String release(Path root)throws IOException{Path p=root.resolve("etc/os-release");if(!Files.isRegularFile(p))return "Unknown Linux";for(String line:Files.readAllLines(p)){if(line.startsWith("PRETTY_NAME="))return line.substring(12).replace("\"","");}return "Linux";}public boolean isKali(Path root)throws IOException{return release(root).toLowerCase(java.util.Locale.ROOT).contains("kali");}}

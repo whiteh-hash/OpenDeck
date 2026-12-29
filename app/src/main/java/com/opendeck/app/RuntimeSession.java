@@ -1,0 +1,2 @@
+package com.opendeck.app;
+public final class RuntimeSession {public final long pid;public volatile RuntimeState state=RuntimeState.RUNNING;public volatile Integer exitCode;public volatile Throwable failure;RuntimeSession(long p){pid=p;}}

@@ -1,0 +1,3 @@
+package com.opendeck.app;
+import java.io.File;import java.util.*;
+public final class MountPlanner {public List<String[]> plan(File appTmp,File shared){List<String[]>m=new ArrayList<>();if(appTmp!=null&&appTmp.isDirectory())m.add(new String[]{appTmp.getAbsolutePath(),"/tmp/opendeck-host"});if(shared!=null&&shared.isDirectory())m.add(new String[]{shared.getAbsolutePath(),"/mnt/shared"});return Collections.unmodifiableList(m);}}

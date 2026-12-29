@@ -1,0 +1,3 @@
+package com.opendeck.app;
+import java.io.IOException;import java.nio.file.Path;
+public final class UpdateCoordinator {private final InstallCoordinator installer;public UpdateCoordinator(RootfsLayout layout){installer=new InstallCoordinator(layout);}public InstallResult update(InstallPlan plan,java.util.function.Consumer<InstallProgress> progress)throws IOException{return installer.install(plan,progress);}}

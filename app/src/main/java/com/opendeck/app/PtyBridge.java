@@ -1,0 +1,2 @@
+package com.opendeck.app;
+public final class PtyBridge {public boolean isAvailable(){return NativeRuntime.hasPtySupport();}public void requireAvailable(){if(!isAvailable())throw new UnsupportedOperationException("PTY transport is not implemented in this runtime build; interactive terminal is disabled");}}
