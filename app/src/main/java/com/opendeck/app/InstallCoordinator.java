@@ -56,7 +56,8 @@ public final class InstallCoordinator {
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);
    journal.write(InstallState.EXTRACTING,"live/filesystem.squashfs");
    emit(observer,InstallState.EXTRACTING,0,squashBytes,"Extracting live/filesystem.squashfs directly from selected ISO");
-   extractor.extract(new Iso9660Reader(iso).open("live/filesystem.squashfs"),layout.staging);
+   extractor.extract(new Iso9660Reader(iso).open("live/filesystem.squashfs"),layout.staging,
+    bytes -> emit(observer,InstallState.EXTRACTING,bytes,0,"Extracted "+human(bytes)+" of rootfs data"));
    checkCancelled();
    journal.write(InstallState.VALIDATING,"rootfs contract");emit(observer,InstallState.VALIDATING,0,0,"Validating Kali ARM64 rootfs");validator.validate(layout.staging);
    checkCancelled();

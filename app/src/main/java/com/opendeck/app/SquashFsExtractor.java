@@ -28,7 +28,7 @@ public final class SquashFsExtractor {
     private int blockSize;
     private long inodeTable, directoryTable, fragmentTable, fragmentCount;
     private long written;
-    private int entries;
+    private int entries;\n    private java.util.function.LongConsumer progressObserver;
     private final Map<Long, Path> files = new HashMap<>();
     private final Set<Long> directories = new HashSet<>();
 
@@ -40,6 +40,11 @@ public final class SquashFsExtractor {
 
     /** destination must not exist or be an empty directory. */
     public synchronized void extract(ByteSource image, Path destination) throws IOException {
+        extract(image, destination, null);
+    }
+
+    public synchronized void extract(ByteSource image, Path destination, java.util.function.LongConsumer progress) throws IOException {
+        progressObserver = progress;
         source = image;
         written = 0;
         entries = 0;
@@ -246,6 +251,7 @@ public final class SquashFsExtractor {
     private void count(long bytes) throws IOException {
         written += bytes;
         if (written > maxBytes) throw new IOException("Expanded rootfs exceeds size limit");
+        if (progressObserver != null) progressObserver.accept(written);
     }
 
     private void file(Inode i, Path out) throws IOException {

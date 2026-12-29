@@ -14,7 +14,14 @@ public final class InstallRecovery {
         InstallState state = journal.read();
         if (state == InstallState.READY || state == InstallState.IDLE ||
                 state == InstallState.FAILED || state == InstallState.CANCELLED) return state;
-
+        OperationLock lock;
+        try { lock = OperationLock.acquire(layout.base.resolve("install.lock")); }
+        catch (java.nio.channels.OverlappingFileLockException e) { return state; }
+        catch (IOException e) {
+            if (e.getMessage() != null && e.getMessage().contains("Another OpenDeck operation is active")) return state;
+            throw e;
+        }
+        try (OperationLock held = lock) {
         boolean currentValid = valid(layout.current);
         if (!currentValid && Files.exists(layout.backup)) {
             AtomicRootfsActivator.deleteTree(layout.current);
@@ -32,6 +39,7 @@ public final class InstallRecovery {
         }
         journal.write(InstallState.FAILED, "interrupted installation recovered; previous rootfs restored when available");
         return InstallState.FAILED;
+        }
     }
 
     private boolean valid(Path path) {
