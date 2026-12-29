@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class InstallService extends Service {
  public static final String ACTION_INSTALL="com.opendeck.app.INSTALL_ISO", ACTION_INSTALL_TORRENT="com.opendeck.app.INSTALL_KALI_TORRENT", ACTION_CANCEL="com.opendeck.app.CANCEL_INSTALL", ACTION_PROGRESS="com.opendeck.app.INSTALL_PROGRESS";
- public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total", EXTRA_SPEED="speed", EXTRA_ISO_PATH="iso_path";
+ public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total", EXTRA_SPEED="speed", EXTRA_ISO_PATH="iso_path", EXTRA_PEERS="peers", EXTRA_SEEDS="seeds", EXTRA_TORRENT_STATE="torrent_state", EXTRA_TRACKER_ALERTS="tracker_alerts";
  private static final int NOTIFICATION_ID=42;
  private volatile Thread worker;
  private final AtomicReference<InstallProgress> latest=new AtomicReference<>();
@@ -57,8 +57,9 @@ public final class InstallService extends Service {
    if(free<minimum)throw new IOException("Insufficient free storage for the 4.29 GB Kali ISO download. Need at least "+minimum+" bytes before downloading.");
    publish(new InstallProgress(InstallState.PREFLIGHT,0,0,"Checking storage and preparing official Kali torrent"),0,null);
    stage="download official Kali torrent";
-   iso=new KaliTorrentDownloader().download(layout.downloads,(done,total,speed)->publish(
-    new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),speed,null));
+   iso=new KaliTorrentDownloader().download(layout.downloads,(done,total,speed,peers,seeds,torrentState,trackerAlerts)->publish(
+    new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),
+    speed,null,peers,seeds,torrentState,trackerAlerts));
    stage="verify official ISO SHA-256 and inspect image";
    publish(new InstallProgress(InstallState.VERIFYING,0,iso.toFile().length(),"Verifying official Kali SHA-256"),0,null);
    InstallResult result;
@@ -82,9 +83,16 @@ public final class InstallService extends Service {
   publish(new InstallProgress(state,0,0,message),0,null);
  }
  private void publish(InstallProgress p){publish(p,0,null);}
- private void publish(InstallProgress p,long speed,String isoPath){
+ private void publish(InstallProgress p,long speed,String isoPath){publish(p,speed,isoPath,0,0,"","");}
+ private void publish(InstallProgress p,long speed,String isoPath,int peers,int seeds,String torrentState,String trackerAlerts){
   latest.set(p);
-  Intent update=new Intent(ACTION_PROGRESS).setPackage(getPackageName()).putExtra(EXTRA_STATE,p.state.name()).putExtra(EXTRA_DETAIL,p.detail).putExtra(EXTRA_DONE,p.completed).putExtra(EXTRA_TOTAL,p.total).putExtra(EXTRA_SPEED,speed);
+  getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit()
+   .putString("last_state",p.state.name()).putString("last_detail",p.detail)
+   .putLong("last_done",p.completed).putLong("last_total",p.total).putLong("last_speed",speed)
+   .putInt("last_peers",peers).putInt("last_seeds",seeds)
+   .putString("last_torrent_state",torrentState).putString("last_tracker_alerts",trackerAlerts).apply();
+  Intent update=new Intent(ACTION_PROGRESS).setPackage(getPackageName()).putExtra(EXTRA_STATE,p.state.name()).putExtra(EXTRA_DETAIL,p.detail).putExtra(EXTRA_DONE,p.completed).putExtra(EXTRA_TOTAL,p.total).putExtra(EXTRA_SPEED,speed)
+   .putExtra(EXTRA_PEERS,peers).putExtra(EXTRA_SEEDS,seeds).putExtra(EXTRA_TORRENT_STATE,torrentState).putExtra(EXTRA_TRACKER_ALERTS,trackerAlerts);
   if(isoPath!=null)update.putExtra(EXTRA_ISO_PATH,isoPath);
   sendBroadcast(update);
   boolean ongoing=p.state!=InstallState.READY&&p.state!=InstallState.FAILED&&p.state!=InstallState.CANCELLED;
