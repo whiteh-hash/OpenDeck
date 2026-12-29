@@ -1,3 +1,28 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
+name: Runtime Core CI
 
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "kernel/**"
+      - ".github/workflows/build.yml"
+  pull_request:
+    paths:
+      - "kernel/**"
+      - ".github/workflows/build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-core:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S kernel -B build/runtime -DOPENDECK_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/runtime --parallel 2
+      - name: Test
+        run: ctest --test-dir build/runtime --output-on-failure
