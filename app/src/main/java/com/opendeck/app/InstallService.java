@@ -7,21 +7,20 @@ import android.os.*;
 import java.io.*;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
-import java.util.concurrent.atomic.AtomicReference;
-
 public final class InstallService extends Service {
  public static final String ACTION_INSTALL="com.opendeck.app.INSTALL_ISO", ACTION_INSTALL_TORRENT="com.opendeck.app.INSTALL_KALI_TORRENT", ACTION_CANCEL="com.opendeck.app.CANCEL_INSTALL", ACTION_PROGRESS="com.opendeck.app.INSTALL_PROGRESS";
  public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total", EXTRA_SPEED="speed", EXTRA_ISO_PATH="iso_path", EXTRA_PEERS="peers", EXTRA_SEEDS="seeds", EXTRA_TORRENT_STATE="torrent_state", EXTRA_TRACKER_ALERTS="tracker_alerts";
  private static final int NOTIFICATION_ID=42;
  private volatile Thread worker;
- private final AtomicReference<InstallProgress> latest=new AtomicReference<>();
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   if(intent!=null&&ACTION_CANCEL.equals(intent.getAction())){Thread t=worker;if(t!=null)t.interrupt();return START_NOT_STICKY;}
   if(intent==null||(!ACTION_INSTALL.equals(intent.getAction())&&!ACTION_INSTALL_TORRENT.equals(intent.getAction()))){stopSelf(startId);return START_NOT_STICKY;}
   startForeground(NOTIFICATION_ID,notification("Preparing Kali installation",0,0,true,0));
   if(worker!=null&&worker.isAlive())return START_NOT_STICKY;
   boolean torrent=ACTION_INSTALL_TORRENT.equals(intent.getAction());
-  Uri uri=torrent?null:Uri.parse(intent.getStringExtra(EXTRA_URI));
+  String uriText=torrent?null:intent.getStringExtra(EXTRA_URI);
+  if(!torrent&&uriText==null){stopSelf(startId);return START_NOT_STICKY;}
+  Uri uri=torrent?null:Uri.parse(uriText);
   String sha=intent.getStringExtra(EXTRA_SHA);
   worker=new Thread(()->{try{if(torrent)runTorrentInstall();else runSelectedIsoInstall(uri,sha);}finally{worker=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}},"OpenDeck-Kali-install");
   worker.start();
@@ -39,7 +38,7 @@ public final class InstallService extends Service {
     try(ParcelFileDescriptor.AutoCloseInputStream stream=new ParcelFileDescriptor.AutoCloseInputStream(pfd)){
      FileChannel channel=stream.getChannel();
      stage="verify, extract and activate selected ISO";
-     result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),sha,this::publish);
+     result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),sha,KaliIso.ROOTFS_ON_DISK_BYTES,this::publish);
     }
    }
    publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs installed at "+result.rootfs),0,null);
@@ -51,10 +50,10 @@ public final class InstallService extends Service {
   try{
    RootfsLayout layout=new RootfsLayout(getFilesDir().toPath());
    stage="create installation directory";layout.create();
-   long minimum=KaliIso.ISO_BYTES+1024L*1024*1024;
+   long minimum=KaliIso.ISO_BYTES+KaliIso.ROOTFS_ON_DISK_BYTES+512L*1024*1024;
    stage="check available storage";
    long free=layout.base.toFile().getUsableSpace();
-   if(free<minimum)throw new IOException("Insufficient free storage for the 4.29 GB Kali ISO download. Need at least "+minimum+" bytes before downloading.");
+   if(free<minimum)throw new IOException("Insufficient free storage for the Kali download and installation: the ISO occupies about 4.0 GiB and the extracted rootfs about 13.3 GiB. Need at least "+minimum+" bytes before downloading.");
    publish(new InstallProgress(InstallState.PREFLIGHT,0,0,"Checking storage and preparing official Kali torrent"),0,null);
    stage="download official Kali torrent";
    KaliTorrentDownloader downloader=new KaliTorrentDownloader();
@@ -66,7 +65,7 @@ public final class InstallService extends Service {
    InstallResult result;
    stage="extract, validate and activate Kali rootfs";
    try(FileChannel channel=FileChannel.open(iso,StandardOpenOption.READ)){
-    result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),KaliIso.SHA256,this::publish);
+    result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),KaliIso.SHA256,KaliIso.ROOTFS_ON_DISK_BYTES,this::publish);
    }
    stage="save post-install cleanup offer";
    getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().putString("pending_iso_delete",iso.toString()).apply();
@@ -95,7 +94,6 @@ public final class InstallService extends Service {
  private void publish(InstallProgress p){publish(p,0,null);}
  private void publish(InstallProgress p,long speed,String isoPath){publish(p,speed,isoPath,0,0,"","");}
  private void publish(InstallProgress p,long speed,String isoPath,int peers,int seeds,String torrentState,String trackerAlerts){
-  latest.set(p);
   getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit()
    .putString("last_state",p.state.name()).putString("last_detail",p.detail)
    .putLong("last_done",p.completed).putLong("last_total",p.total).putLong("last_speed",speed)

@@ -35,7 +35,17 @@ public final class InstallCoordinator {
  }
  /** Installs directly from a seekable source (Android SAF descriptor); the ISO is never copied. */
  public InstallResult installSelectedIso(ByteSource iso,String expectedSha256,Consumer<InstallProgress> observer)throws IOException {
+  return installSelectedIso(iso,expectedSha256,0L,observer);
+ }
+ /**
+  * Installs directly from a seekable source with an explicit on-disk budget for the
+  * extracted rootfs. Pass 0 to fall back to a conservative multiple of the compressed
+  * SquashFS size (the uncompressed payload of a live image is routinely 3x its
+  * compressed size, so the compressed size alone is never a safe floor).
+  */
+ public InstallResult installSelectedIso(ByteSource iso,String expectedSha256,long expectedRootfsBytes,Consumer<InstallProgress> observer)throws IOException {
   if(expectedSha256==null||!expectedSha256.matches("(?i)[0-9a-f]{64}"))throw new IOException("Official SHA-256 is missing or invalid");
+  if(expectedRootfsBytes<0)throw new IOException("Invalid expected rootfs size");
   layout.create();
   try(OperationLock lock=OperationLock.acquire(layout.base.resolve("install.lock"))){
    checkCancelled();emit(observer,InstallState.PREFLIGHT,0,0,"Checking ARM64 device and available storage");
@@ -51,9 +61,10 @@ public final class InstallCoordinator {
    if(superblock.getInt(0)!=0x73717368)throw new IOException("ISO live/filesystem.squashfs is not a valid SquashFS image");
    long squashBytes=superblock.getLong(40);
    if(squashBytes<=0||squashBytes>squashfs.size())throw new IOException("Invalid SquashFS size in image");
-   long required=Math.max(1L*1024*1024*1024,Math.addExact(Math.multiplyExact(squashBytes,2L),1024L*1024*1024));
+   long requiredRootfs=expectedRootfsBytes>0?expectedRootfsBytes:Math.addExact(Math.multiplyExact(squashBytes,4L),1024L*1024*1024);
+   long required=Math.addExact(requiredRootfs,512L*1024*1024);
    long free=layout.base.toFile().getUsableSpace();
-   if(free<required)throw new IOException("Insufficient storage: need approximately "+human(required)+" free; available "+human(free)+". Free space and try again.");
+   if(free<required)throw new IOException("Insufficient storage: need approximately "+human(required)+" free for the extracted rootfs; available "+human(free)+". Free space and try again.");
    checkCancelled();
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);
    journal.write(InstallState.EXTRACTING,"live/filesystem.squashfs");
@@ -69,7 +80,7 @@ public final class InstallCoordinator {
     catch(IOException|RuntimeException e){try{journal.write(InstallState.FAILED,e.getMessage());}catch(IOException x){e.addSuppressed(x);}throw e;}
  }
  private static String digest(ByteSource source,Consumer<InstallProgress> observer)throws IOException{
-  try{MessageDigest md=MessageDigest.getInstance("SHA-256");byte[] b=new byte[1024*1024];long pos=0,total=source.size();while(pos<total){checkCancelled();int n=(int)Math.min(b.length,total-pos);source.readFully(pos,b,0,n);md.update(b,0,n);pos+=n;if(observer!=null)observer.accept(new InstallProgress(InstallState.VERIFYING,pos,total,"Verifying official SHA-256"));}StringBuilder out=new StringBuilder(64);for(byte x:md.digest())out.append(String.format(Locale.ROOT,"%02x",x&255));return out.toString();}
+  try{MessageDigest md=MessageDigest.getInstance("SHA-256");byte[] b=new byte[1024*1024];long pos=0,total=source.size(),lastEmit=0;while(pos<total){checkCancelled();int n=(int)Math.min(b.length,total-pos);source.readFully(pos,b,0,n);md.update(b,0,n);pos+=n;if(observer!=null&&(pos>=total||pos-lastEmit>=64L*1024*1024)){observer.accept(new InstallProgress(InstallState.VERIFYING,pos,total,"Verifying official SHA-256"));lastEmit=pos;}}StringBuilder out=new StringBuilder(64);for(byte x:md.digest())out.append(String.format(Locale.ROOT,"%02x",x&255));return out.toString();}
   catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
  }
  private static void checkCancelled()throws InterruptedIOException{if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Installation cancelled");}
