@@ -10,6 +10,24 @@ import java.util.EnumSet;
 import static org.junit.Assert.*;
 
 public class SquashFsImageIntegrationTest {
+    private static final class CountingByteSource implements ByteSource {
+        private final ByteSource delegate;
+        int reads;
+
+        CountingByteSource(ByteSource delegate) {
+            this.delegate = delegate;
+        }
+
+        public long size() throws IOException {
+            return delegate.size();
+        }
+
+        public void readFully(long position, byte[] target, int offset, int length) throws IOException {
+            reads++;
+            delegate.readFully(position, target, offset, length);
+        }
+    }
+
     private static void command(String... args) throws Exception {
         Process process = new ProcessBuilder(args).redirectErrorStream(true).start();
         byte[] output = process.getInputStream().readAllBytes();
@@ -71,7 +89,12 @@ public class SquashFsImageIntegrationTest {
                         (embedded.read(16, 4).getInt(0) & 0xffffffffL) > 0);
 
                 Path output = temp.resolve("extracted-rootfs");
-                new SquashFsExtractor(64L * 1024 * 1024, 5000).extract(embedded, output);
+                CountingByteSource counted = new CountingByteSource(embedded);
+                new SquashFsExtractor(64L * 1024 * 1024, 5000).extract(counted, output);
+                // The old extractor needs at least three source reads for each of
+                // the 900 non-empty files: two metadata reads and one data read.
+                assertTrue("Shared metadata and fragments must not be read once per file; reads="
+                        + counted.reads, counted.reads < 2500);
 
                 assertTrue(Files.isExecutable(output.resolve("exec-tool")));
                 assertTrue(Files.isSameFile(output.resolve("exec-tool"),
