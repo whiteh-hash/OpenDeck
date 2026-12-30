@@ -1,3 +1,17 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
+#!/usr/bin/env sh
+set -eu
 
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+command -v gradle >/dev/null 2>&1 || {
+  echo "gradle is required (CI uses Gradle 8.9)" >&2
+  exit 1
+}
+command -v mksquashfs >/dev/null 2>&1 || {
+  echo "mksquashfs is required (install squashfs-tools)" >&2
+  exit 1
+}
+command -v unsquashfs >/dev/null 2>&1 || {
+  echo "unsquashfs is required (install squashfs-tools)" >&2
+  exit 1
+}
+
+gradle :app:testDebugUnitTest --tests com.opendeck.app.SquashFsPerformanceBenchmarkTest --no-daemon
