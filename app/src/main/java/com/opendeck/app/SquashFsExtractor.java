@@ -19,6 +19,9 @@ import java.util.*;
 public final class SquashFsExtractor {
     private static final int METADATA = 8192;
     private static final int MAX_DEPTH = 128;
+    private static final int MAX_METADATA_CACHE_BLOCKS = 128;
+    private static final long MAX_FRAGMENT_CACHE_BYTES = 4L * 1024 * 1024;
+    private static final long PROGRESS_INTERVAL_NANOS = 250_000_000L;
 
     private final long maxBytes;
     private final int maxEntries;
@@ -30,6 +33,22 @@ public final class SquashFsExtractor {
     private long written;
     private int entries;
     private java.util.function.LongConsumer progressObserver;
+    private long lastProgressNanos;
+    private final LinkedHashMap<Long, byte[]> metadataCache = new LinkedHashMap<>(128, 0.75f, true);
+    private final LinkedHashMap<BlockKey, byte[]> fragmentCache = new LinkedHashMap<>(32, 0.75f, true);
+    private long fragmentCacheBytes;
+
+    private static final class BlockKey {
+        final long position;
+        final int raw;
+        BlockKey(long position, int raw) { this.position = position; this.raw = raw; }
+        @Override public int hashCode() { return 31 * Long.hashCode(position) + raw; }
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof BlockKey)) return false;
+            BlockKey key = (BlockKey) other;
+            return position == key.position && raw == key.raw;
+        }
+    }
     private final Map<Long, Path> files = new HashMap<>();
     private final Set<Long> directories = new HashSet<>();
 
@@ -49,6 +68,10 @@ public final class SquashFsExtractor {
         source = image;
         written = 0;
         entries = 0;
+        lastProgressNanos = 0;
+        metadataCache.clear();
+        fragmentCache.clear();
+        fragmentCacheBytes = 0;
         files.clear();
         directories.clear();
         ByteBuffer s = source.read(0, 96);
@@ -72,6 +95,7 @@ public final class SquashFsExtractor {
         directories.add(root.number);
         directory(root, destination, 0);
         permissions(destination, root.mode | 0700);
+        publishProgress(true);
     }
 
     /** Sequential reader over consecutive metadata blocks. */
@@ -88,12 +112,27 @@ public final class SquashFsExtractor {
         }
 
         private void load() throws IOException {
-            int header = source.read(next, 2).getShort(0) & 0xffff;
+            long blockPosition = next;
+            byte[] cached = metadataCache.get(blockPosition);
+            if (cached != null) {
+                block = cached;
+                int header = source.read(blockPosition, 2).getShort(0) & 0xffff;
+                next += 2 + (header & 0x7fff);
+                at = 0;
+                return;
+            }
+            int header = source.read(blockPosition, 2).getShort(0) & 0xffff;
             int length = header & 0x7fff;
             if (length == 0 || length > METADATA) throw new IOException("Invalid metadata block");
-            byte[] data = source.read(next + 2, length).array();
+            byte[] data = source.read(blockPosition + 2, length).array();
             block = (header & 0x8000) != 0 ? data : codec.decompress(data, METADATA);
             if (block.length == 0) throw new IOException("Empty metadata block");
+            metadataCache.put(blockPosition, block);
+            while (metadataCache.size() > MAX_METADATA_CACHE_BLOCKS) {
+                Iterator<Long> oldest = metadataCache.keySet().iterator();
+                oldest.next();
+                oldest.remove();
+            }
             next += 2 + length;
             at = 0;
         }
@@ -252,7 +291,16 @@ public final class SquashFsExtractor {
     private void count(long bytes) throws IOException {
         written += bytes;
         if (written > maxBytes) throw new IOException("Expanded rootfs exceeds size limit");
-        if (progressObserver != null) progressObserver.accept(written);
+        publishProgress(false);
+    }
+
+    private void publishProgress(boolean force) {
+        if (progressObserver == null) return;
+        long now = System.nanoTime();
+        if (force || lastProgressNanos == 0 || now - lastProgressNanos >= PROGRESS_INTERVAL_NANOS) {
+            lastProgressNanos = now;
+            progressObserver.accept(written);
+        }
     }
 
     private void file(Inode i, Path out) throws IOException {
@@ -274,11 +322,28 @@ public final class SquashFsExtractor {
                 if (i.fragment >= fragmentCount) throw new IOException("Invalid fragment index");
                 long table = source.read(fragmentTable + (i.fragment / 512) * 8, 8).getLong(0);
                 ByteBuffer e = new Metadata(table, (int) (i.fragment % 512) * 16).take(16);
-                byte[] data = block(e.getLong(0), e.getInt(8));
+                byte[] data = fragmentBlock(e.getLong(0), e.getInt(8));
                 if (i.fragmentOffset + left > data.length) throw new IOException("Fragment is too short");
                 os.write(data, (int) i.fragmentOffset, (int) left);
             }
         }
+    }
+
+    private byte[] fragmentBlock(long position, int raw) throws IOException {
+        BlockKey key = new BlockKey(position, raw);
+        byte[] cached = fragmentCache.get(key);
+        if (cached != null) return cached;
+        byte[] decoded = block(position, raw);
+        if (decoded.length <= MAX_FRAGMENT_CACHE_BYTES) {
+            fragmentCache.put(key, decoded);
+            fragmentCacheBytes += decoded.length;
+            Iterator<Map.Entry<BlockKey, byte[]>> oldest = fragmentCache.entrySet().iterator();
+            while (fragmentCacheBytes > MAX_FRAGMENT_CACHE_BYTES && oldest.hasNext()) {
+                fragmentCacheBytes -= oldest.next().getValue().length;
+                oldest.remove();
+            }
+        }
+        return decoded;
     }
 
     private byte[] block(long position, int raw) throws IOException {
