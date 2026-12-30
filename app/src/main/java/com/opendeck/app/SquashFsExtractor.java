@@ -113,17 +113,16 @@ public final class SquashFsExtractor {
 
         private void load() throws IOException {
             long blockPosition = next;
-            byte[] cached = metadataCache.get(blockPosition);
-            if (cached != null) {
-                block = cached;
-                int header = source.read(blockPosition, 2).getShort(0) & 0xffff;
-                next += 2 + (header & 0x7fff);
-                at = 0;
-                return;
-            }
             int header = source.read(blockPosition, 2).getShort(0) & 0xffff;
             int length = header & 0x7fff;
             if (length == 0 || length > METADATA) throw new IOException("Invalid metadata block");
+            byte[] cached = metadataCache.get(blockPosition);
+            if (cached != null) {
+                block = cached;
+                next += 2 + length;
+                at = 0;
+                return;
+            }
             byte[] data = source.read(blockPosition + 2, length).array();
             block = (header & 0x8000) != 0 ? data : codec.decompress(data, METADATA);
             if (block.length == 0) throw new IOException("Empty metadata block");
