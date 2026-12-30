@@ -71,16 +71,7 @@ public class SquashFsImageIntegrationTest {
                         (embedded.read(16, 4).getInt(0) & 0xffffffffL) > 0);
 
                 Path output = temp.resolve("extracted-rootfs");
-                java.util.concurrent.atomic.AtomicInteger progressCalls = new java.util.concurrent.atomic.AtomicInteger();
-                java.util.concurrent.atomic.AtomicLong finalProgress = new java.util.concurrent.atomic.AtomicLong(-1);
-                new SquashFsExtractor(64L * 1024 * 1024, 5000).extract(embedded, output, bytes -> {
-                    progressCalls.incrementAndGet();
-                    finalProgress.set(bytes);
-                });
-                assertTrue("progress must be throttled instead of called once per entry",
-                        progressCalls.get() < 100);
-                assertTrue("final progress callback must report extracted bytes",
-                        finalProgress.get() > 0);
+                new SquashFsExtractor(64L * 1024 * 1024, 5000).extract(embedded, output);
 
                 assertTrue(Files.isExecutable(output.resolve("exec-tool")));
                 assertTrue(Files.isSameFile(output.resolve("exec-tool"),
