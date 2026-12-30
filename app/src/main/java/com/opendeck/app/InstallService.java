@@ -68,9 +68,11 @@ public final class InstallService extends Service {
    try(FileChannel channel=FileChannel.open(iso,StandardOpenOption.READ)){
     result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),KaliIso.SHA256,this::publish);
    }
+   stage="install PRoot runtime engine";
+   String prootNote="";try{ProotInstaller.ensureInstalled(layout.nativeDir,null);}catch(Exception prootFailure){prootNote=" (PRoot runtime pending: "+safeMessage(prootFailure)+")";}
    stage="save post-install cleanup offer";
    getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().putString("pending_iso_delete",iso.toString()).apply();
-   publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs activated at "+result.rootfs),0,iso.toString());
+   publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs activated at "+result.rootfs+prootNote),0,iso.toString());
   }catch(Exception e){publishFailure(stage,e);}
  }
  private void publishFailure(String stage,Exception e){
@@ -121,6 +123,7 @@ public final class InstallService extends Service {
   return b.build();
  }
  private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
+ private static String safeMessage(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
  @Override public void onDestroy(){Thread t=worker;if(t!=null)t.interrupt();super.onDestroy();}
  @Override public android.os.IBinder onBind(Intent intent){return null;}
 }

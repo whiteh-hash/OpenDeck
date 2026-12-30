@@ -3,21 +3,30 @@ package com.opendeck.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.*;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.*;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import java.io.File;
+import java.util.regex.Pattern;
 
 public final class OpenDeckActivity extends Activity {
  private static final int PICK_ISO=701;
- private TextView status,selected,progressText;
- private Button copyError;
+ private TextView status,selected,progressText,terminalStatus;
  private ProgressBar progress;
+ private Button copyError,openKali,send,stopSession;
+ private ScrollView terminalScroll;
+ private TextView terminalView;
+ private EditText terminalInput;
+ private LinearLayout terminalPanel;
  private Uri selectedUri;
  private Button install,cancel,selectedInstall;
- private boolean receiverRegistered;
+ private boolean receiverRegistered,runtimeRegistered;
  private String lastOfferedIso;
  private final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){
   String state=i.getStringExtra(InstallService.EXTRA_STATE),detail=i.getStringExtra(InstallService.EXTRA_DETAIL);
@@ -31,6 +40,14 @@ public final class OpenDeckActivity extends Activity {
    String path=i.getStringExtra(InstallService.EXTRA_ISO_PATH);if("READY".equals(state)&&path!=null)offerIsoDeletion(path);
   }
  }};
+ private final BroadcastReceiver runtimeEvents=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){
+  String type=i.getStringExtra(RuntimeService.EXTRA_EVENT_TYPE),text=i.getStringExtra(RuntimeService.EXTRA_TEXT);
+  if(type==null)return;
+  if(RuntimeService.EVENT_OUTPUT.equals(type)){appendTerminal(text);}
+  else if(RuntimeService.EVENT_STATE.equals(type)){onSessionState(text);}
+  else if(RuntimeService.EVENT_PROOT.equals(type)){terminalStatus.setText(text==null?"":text);}
+  else if(RuntimeService.EVENT_ERROR.equals(type)){appendTerminal("\n"+text+"\n");terminalStatus.setText(text==null?"Error":text.split("\n")[0]);}
+ }};
  @Override public void onCreate(Bundle state){super.onCreate(state);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(32,40,32,32);
   TextView title=new TextView(this);title.setText("OpenDeck");title.setTextSize(28);root.addView(title);
@@ -42,14 +59,80 @@ public final class OpenDeckActivity extends Activity {
   TextView checksum=new TextView(this);checksum.setText("SHA-256 oficial Kali 2026.4 ARM64:\n"+KaliIso.SHA256);root.addView(checksum);
   selectedInstall=new Button(this);selectedInstall.setText("Instalar ISO seleccionado");selectedInstall.setEnabled(false);selectedInstall.setVisibility(View.GONE);root.addView(selectedInstall);selectedInstall.setOnClickListener(v->startSelectedIsoInstall());
   cancel=new Button(this);cancel.setText("Cancelar instalación");cancel.setEnabled(false);root.addView(cancel);cancel.setOnClickListener(v->{startService(new Intent(this,InstallService.class).setAction(InstallService.ACTION_CANCEL));cancel.setEnabled(false);});
+  openKali=new Button(this);openKali.setText("Abrir Kali");openKali.setEnabled(false);root.addView(openKali);openKali.setOnClickListener(v->startRuntimeSession());
   progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);root.addView(progress);
   progressText=new TextView(this);root.addView(progressText);
   copyError=new Button(this);copyError.setText("Copiar error completo");copyError.setVisibility(View.GONE);root.addView(copyError);
   copyError.setOnClickListener(v->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("OpenDeck installation error",progressText.getText()));Toast.makeText(this,"Error copiado",Toast.LENGTH_SHORT).show();});
+  root.addView(buildTerminalPanel());
   setContentView(root);
   try{new InstallRecovery().recover(new RootfsLayout(getFilesDir().toPath()));}catch(Exception e){status.setText("Recovery error: "+safe(e));}
   refreshStatus();
   restoreLastProgress();
+ }
+ private View buildTerminalPanel(){
+  terminalPanel=new LinearLayout(this);terminalPanel.setOrientation(LinearLayout.VERTICAL);
+  terminalPanel.setPadding(0,24,0,0);terminalPanel.setVisibility(View.GONE);
+  LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);header.setGravity(Gravity.CENTER_VERTICAL);
+  terminalStatus=new TextView(this);terminalStatus.setText("Kali session");terminalStatus.setTextColor(0xFF8BC34A);terminalStatus.setPadding(0,0,16,0);
+  LinearLayout.LayoutParams zero=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f);
+  header.addView(terminalStatus,zero);
+  stopSession=new Button(this);stopSession.setText("Detener");stopSession.setOnClickListener(v->{startService(new Intent(this,RuntimeService.class).setAction(RuntimeService.ACTION_STOP));terminalStatus.setText("Stopping…");terminalInput.setEnabled(false);});
+  header.addView(stopSession);
+  terminalPanel.addView(header);
+  terminalScroll=new ScrollView(this);
+  terminalView=new TextView(this);terminalView.setTypeface(Typeface.MONOSPACE);terminalView.setTextSize(12f);
+  terminalView.setTextColor(0xFFC8E6C9);terminalView.setBackgroundColor(Color.BLACK);terminalView.setPadding(24,24,24,24);
+  terminalView.setText("OpenDeck terminal listo.\n");
+  terminalScroll.addView(terminalView);
+  LinearLayout.LayoutParams scrollParams=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1f);
+  terminalPanel.addView(terminalScroll,scrollParams);
+  LinearLayout inputRow=new LinearLayout(this);inputRow.setOrientation(LinearLayout.HORIZONTAL);
+  terminalInput=new EditText(this);terminalInput.setHint("command");terminalInput.setInputType(InputType.TYPE_CLASS_TEXT);
+  terminalInput.setEnabled(false);
+  LinearLayout.LayoutParams inputParams=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f);
+  inputRow.addView(terminalInput,inputParams);
+  send=new Button(this);send.setText("Enviar");send.setEnabled(false);
+  send.setOnClickListener(v->{String line=terminalInput.getText().toString();terminalInput.setText("");if(!line.isEmpty())sendTerminal(line);});
+  inputRow.addView(send);
+  terminalPanel.addView(inputRow);
+  return terminalPanel;
+ }
+ private void startRuntimeSession(){
+  terminalPanel.setVisibility(View.VISIBLE);terminalStatus.setText("Starting Kali…");
+  appendTerminal("\n[OpenDeck] starting Kali session…\n");
+  Intent service=new Intent(this,RuntimeService.class).setAction(RuntimeService.ACTION_START);
+  if(Build.VERSION.SDK_INT>=26)startForegroundService(service);else startService(service);
+ }
+ private void sendTerminal(String line){
+  Intent service=new Intent(this,RuntimeService.class).setAction(RuntimeService.ACTION_INPUT).putExtra(RuntimeService.EXTRA_TEXT,line+"\n");
+  startService(service);
+ }
+ private void attachToRuntimeSession(){
+  Intent service=new Intent(this,RuntimeService.class).setAction(RuntimeService.ACTION_ATTACH);
+  startService(service);
+ }
+ private void onSessionState(String state){
+  terminalStatus.setText(state==null?"":state);
+  boolean running="RUNNING".equals(state);
+  terminalInput.setEnabled(running);send.setEnabled(running);
+  if("STOPPED".equals(state)||"FAILED".equals(state)){appendTerminal("\n[OpenDeck] session "+state+"\n");openKali.setEnabled(true);}
+ }
+ private void appendTerminal(String text){
+  if(text==null||text.isEmpty())return;
+  terminalView.append(sanitize(text));
+  terminalScroll.post(()->terminalScroll.fullScroll(View.FOCUS_DOWN));
+ }
+ /** Strips ANSI escape sequences and normalizes carriage returns for the plain-text view. */
+ private static final Pattern CSI=Pattern.compile("\u001B\\[[0-9;?<=>]*[ -/]*[@-~]");
+ private static final Pattern OSC=Pattern.compile("\u001B\\][^\u001B\u0007]*(\u001B\\\\|\u0007)");
+ private static final Pattern ESCAPE=Pattern.compile("\u001B[@-_]");
+ private static String sanitize(String text){
+  String out=OSC.matcher(text).replaceAll("");
+  out=CSI.matcher(out).replaceAll("");
+  out=ESCAPE.matcher(out).replaceAll("");
+  out=out.replace("\r\n","\n").replace('\r','\n');
+  return out;
  }
  private void restoreLastProgress(){
   android.content.SharedPreferences p=getSharedPreferences("opendeck_installer",MODE_PRIVATE);
@@ -119,13 +202,20 @@ public final class OpenDeckActivity extends Activity {
    .setPositiveButton("Borrar ISO",(d,w)->{boolean deleted=iso.delete();clearPendingIsoOffer();if(deleted)Toast.makeText(this,"ISO eliminado; Kali permanece instalado.",Toast.LENGTH_LONG).show();else Toast.makeText(this,"No se pudo borrar el ISO.",Toast.LENGTH_LONG).show();})
    .show();
  }
- @Override protected void onResume(){super.onResume();IntentFilter f=new IntentFilter(InstallService.ACTION_PROGRESS);if(Build.VERSION.SDK_INT>=33)registerReceiver(updates,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(updates,f);receiverRegistered=true;
-  restoreLastProgress();
+ @Override protected void onResume(){super.onResume();
+  IntentFilter f=new IntentFilter(InstallService.ACTION_PROGRESS);if(Build.VERSION.SDK_INT>=33)registerReceiver(updates,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(updates,f);receiverRegistered=true;
+  IntentFilter r=new IntentFilter(RuntimeService.ACTION_EVENT);if(Build.VERSION.SDK_INT>=33)registerReceiver(runtimeEvents,r,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(runtimeEvents,r);runtimeRegistered=true;
+  restoreLastProgress();refreshStatus();attachToRuntimeSession();
   String pending=getSharedPreferences("opendeck_installer",MODE_PRIVATE).getString("pending_iso_delete",null);if(pending!=null)offerIsoDeletion(pending);
  }
- @Override protected void onPause(){if(receiverRegistered){unregisterReceiver(updates);receiverRegistered=false;}super.onPause();}
+ @Override protected void onPause(){if(receiverRegistered){unregisterReceiver(updates);receiverRegistered=false;}if(runtimeRegistered){unregisterReceiver(runtimeEvents);runtimeRegistered=false;}super.onPause();}
  private void clearPendingIsoOffer(){getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().remove("pending_iso_delete").apply();}
- private void refreshStatus(){File rootfs=new File(getFilesDir(),"kali/rootfs");status.setText(rootfs.isDirectory()?"Kali rootfs exists. Runtime readiness is separate.":"Kali rootfs is not installed.");}
+ private void refreshStatus(){
+  File rootfs=new File(getFilesDir(),"kali/rootfs");
+  boolean installed=rootfs.isDirectory();
+  status.setText(installed?"Kali rootfs exists. Runtime readiness is separate.":"Kali rootfs is not installed.");
+  if(openKali!=null)openKali.setEnabled(installed);
+ }
  private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
  private static String safe(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
 }

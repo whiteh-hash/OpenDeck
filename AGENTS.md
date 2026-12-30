@@ -7,11 +7,16 @@ device without rooting, using a proot-style runtime.
 
 The **Android installer app under `app/src/main/java` is implemented and
 functional**: it downloads the official Kali torrent, verifies pinned
-identities, extracts the live rootfs and activates it atomically. The native
-runtime bridge under `kernel/runtime` is implemented. Everything else in the
-tree is still **scaffold placeholder** (marked `OPENDECK PLACEHOLDER`) and
-mirrors a reference tree structure: `driver/`, `shell/`, `site/`, `setup/`,
-most of `scripts/` and parts of `docs/`. Replace them with the real Kali
+identities, extracts the live rootfs and activates it atomically. The
+**runtime is wired end-to-end**: after installation the app downloads the
+pinned PRoot engine (binary, loader, libtalloc, libandroid-shmem — SHA-256
+verified, see `ProotArtifacts`/`ProotInstaller`), spawns the Kali rootfs
+through `RuntimeService` + `RuntimeSupervisor`/`ProotBackend`/`ProotCommandBuilder`,
+and exposes an interactive terminal (`PtyBridge` over the native PTY in
+`kernel/runtime/process_supervisor.cpp`). Everything else in the tree is
+still **scaffold placeholder** (marked `OPENDECK PLACEHOLDER`) and mirrors a
+reference tree structure: `driver/`, `shell/`, `site/`, `setup/`, most of
+`scripts/` and parts of `docs/`. Replace them with the real Kali
 ARM64/Android implementation as the architecture is reviewed; do not treat
 them as working code.
 
@@ -62,3 +67,14 @@ need `mksquashfs` and `xorriso` on PATH (squashfs-tools, xorriso packages).
   that file deliberately; never autodiscover URLs.
 - The Kali live ISO is **only distributed via .torrent** (no direct HTTPS from
   cdimage.kali.org/kali.download) — the torrent path is the only official one.
+- The PRoot engine pins live in `ProotArtifacts.java` (Termux stable repo,
+  aarch64 debs). `ProotInstaller` verifies SHA-256 and extracts only the four
+  mapped entries. `PROOT_LOADER`/`LD_LIBRARY_PATH` must be passed as **host**
+  environment (before the guest `env -i`): see `ProotInstaller.hostEnvironment`
+  and `RuntimeSpec.hostEnvironment`.
+- `ProcessSupervisor::spawn_with_pty` requires `grantpt()`/`unlockpt()` before
+  the child opens the slave, and the parent must NOT race a `setpgid` against
+  the child's `setsid()` (the child then fails setsid with EPERM). On a pty
+  master, `EIO` is the end-of-stream signal and is translated to EOF.
+- The on-screen terminal is a plain text view with ANSI-escape sanitization
+  (`OpenDeckActivity.sanitize`), not a full VT emulator.
