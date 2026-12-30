@@ -29,8 +29,8 @@ public final class InstallService extends Service {
   if(!torrent&&uriText==null)uriText=getSharedPreferences("opendeck_installer",MODE_PRIVATE).getString(PREF_SELECTED_ISO_URI,null);
   if(!torrent&&uriText==null){stopSelf(startId);return START_NOT_STICKY;}
   Uri uri=torrent?null:Uri.parse(uriText);
-  String sha=intent.getStringExtra(EXTRA_SHA);
-  if(!torrent&&sha==null)sha=KaliIso.SHA256;
+  String requestedSha=intent.getStringExtra(EXTRA_SHA);
+  String sha=!torrent&&requestedSha==null?KaliIso.SHA256:requestedSha;
   acquireWakeLock();
   runningTorrent=torrent;
   worker=new Thread(()->{try{if(torrent)runTorrentInstall();else runSelectedIsoInstall(uri,sha);}finally{worker=null;releaseWakeLock();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}},"OpenDeck-Kali-install");
