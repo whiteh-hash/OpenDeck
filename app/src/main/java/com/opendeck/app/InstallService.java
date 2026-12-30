@@ -12,19 +12,26 @@ public final class InstallService extends Service {
  public static final String EXTRA_URI="iso_uri", EXTRA_SHA="iso_sha256", EXTRA_STATE="state", EXTRA_DETAIL="detail", EXTRA_DONE="done", EXTRA_TOTAL="total", EXTRA_SPEED="speed", EXTRA_ISO_PATH="iso_path", EXTRA_PEERS="peers", EXTRA_SEEDS="seeds", EXTRA_TORRENT_STATE="torrent_state", EXTRA_TRACKER_ALERTS="tracker_alerts";
  private static final int NOTIFICATION_ID=42;
  private volatile Thread worker;
+ private volatile boolean runningTorrent;
+ private volatile String lastState;
+ private PowerManager.WakeLock wakeLock;
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   if(intent!=null&&ACTION_CANCEL.equals(intent.getAction())){Thread t=worker;if(t!=null)t.interrupt();return START_NOT_STICKY;}
   if(intent==null||(!ACTION_INSTALL.equals(intent.getAction())&&!ACTION_INSTALL_TORRENT.equals(intent.getAction()))){stopSelf(startId);return START_NOT_STICKY;}
   startForeground(NOTIFICATION_ID,notification("Preparing Kali installation",0,0,true,0));
-  if(worker!=null&&worker.isAlive())return START_NOT_STICKY;
+  if(worker!=null&&worker.isAlive())return runningTorrent?START_REDELIVER_INTENT:START_NOT_STICKY;
   boolean torrent=ACTION_INSTALL_TORRENT.equals(intent.getAction());
   String uriText=torrent?null:intent.getStringExtra(EXTRA_URI);
   if(!torrent&&uriText==null){stopSelf(startId);return START_NOT_STICKY;}
   Uri uri=torrent?null:Uri.parse(uriText);
   String sha=intent.getStringExtra(EXTRA_SHA);
-  worker=new Thread(()->{try{if(torrent)runTorrentInstall();else runSelectedIsoInstall(uri,sha);}finally{worker=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}},"OpenDeck-Kali-install");
+  acquireWakeLock();
+  runningTorrent=torrent;
+  worker=new Thread(()->{try{if(torrent)runTorrentInstall();else runSelectedIsoInstall(uri,sha);}finally{worker=null;releaseWakeLock();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}},"OpenDeck-Kali-install");
   worker.start();
-  return START_NOT_STICKY;
+  // A killed process redelivers the torrent intent so libtorrent resumes from the
+  // partial pieces already on disk; a manual ISO install is not auto-restarted.
+  return torrent?START_REDELIVER_INTENT:START_NOT_STICKY;
  }
  private void runSelectedIsoInstall(Uri uri,String sha){
   String stage="prepare installation directory";
@@ -91,9 +98,15 @@ public final class InstallService extends Service {
   String alerts=keepTorrentProgress?saved.getString("last_tracker_alerts",""):"";
   publish(new InstallProgress(state,done,total,message),speed,null,peers,seeds,torrentState,alerts);
  }
+ private void acquireWakeLock(){
+  if(wakeLock==null){PowerManager pm=getSystemService(PowerManager.class);if(pm==null)return;wakeLock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OpenDeck:install");}
+  if(!wakeLock.isHeld())wakeLock.acquire(6L*60*60*1000);
+ }
+ private void releaseWakeLock(){try{if(wakeLock!=null&&wakeLock.isHeld())wakeLock.release();}catch(RuntimeException ignored){}}
  private void publish(InstallProgress p){publish(p,0,null);}
  private void publish(InstallProgress p,long speed,String isoPath){publish(p,speed,isoPath,0,0,"","");}
  private void publish(InstallProgress p,long speed,String isoPath,int peers,int seeds,String torrentState,String trackerAlerts){
+  lastState=p.state.name();
   getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit()
    .putString("last_state",p.state.name()).putString("last_detail",p.detail)
    .putLong("last_done",p.completed).putLong("last_total",p.total).putLong("last_speed",speed)
@@ -122,6 +135,7 @@ public final class InstallService extends Service {
   return b.build();
  }
  private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
- @Override public void onDestroy(){Thread t=worker;if(t!=null)t.interrupt();super.onDestroy();}
+ @Override public void onTaskRemoved(Intent rootIntent){android.util.Log.w("OpenDeck","install task removed; service continues in state "+lastState);super.onTaskRemoved(rootIntent);}
+ @Override public void onDestroy(){Thread t=worker;if(t!=null)t.interrupt();releaseWakeLock();android.util.Log.w("OpenDeck","install service destroyed in state "+lastState);super.onDestroy();}
  @Override public android.os.IBinder onBind(Intent intent){return null;}
 }

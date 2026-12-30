@@ -12,6 +12,7 @@ import java.io.File;
 
 public final class OpenDeckActivity extends Activity {
  private static final int PICK_ISO=701;
+ private static final int ASK_NOTIFICATIONS=702;
  private TextView status,selected,progressText;
  private Button copyError;
  private ProgressBar progress;
@@ -51,6 +52,8 @@ public final class OpenDeckActivity extends Activity {
   try{new InstallRecovery().recover(new RootfsLayout(getFilesDir().toPath()));}catch(Exception e){status.setText("Recovery error: "+safe(e));}
   refreshStatus();
   restoreLastProgress();
+  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},ASK_NOTIFICATIONS);
+  maybeOfferBatteryExemption();
  }
  private void restoreLastProgress(){
   android.content.SharedPreferences p=getSharedPreferences("opendeck_installer",MODE_PRIVATE);
@@ -79,6 +82,24 @@ public final class OpenDeckActivity extends Activity {
   if(detail!=null&&!detail.isEmpty())b.append("\n").append(detail);
   if(alerts!=null&&!alerts.isEmpty())b.append("\n").append(alerts);
   return b.toString();
+ }
+ /** Aggressive OEM power managers stop background installs; offer the exemption once per launch when relevant. */
+ private void maybeOfferBatteryExemption(){
+  android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+  if(pm==null||pm.isIgnoringBatteryOptimizations(getPackageName()))return;
+  String manufacturer=Build.MANUFACTURER==null?"":Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT);
+  boolean aggressive=manufacturer.contains("xiaomi")||manufacturer.contains("redmi")||manufacturer.contains("poco")
+   ||manufacturer.contains("oppo")||manufacturer.contains("realme")||manufacturer.contains("vivo")||manufacturer.contains("oneplus")
+   ||manufacturer.contains("huawei")||manufacturer.contains("honor")||manufacturer.contains("meizu")
+   ||manufacturer.contains("tecno")||manufacturer.contains("infinix")||manufacturer.contains("samsung");
+  if(!aggressive)return;
+  new AlertDialog.Builder(this).setTitle("Optimización de batería")
+   .setMessage("Los ajustes de ahorro de energía de este fabricante pueden detener la instalación en segundo plano. ¿Permitir que OpenDeck ignore la optimización de batería?")
+   .setNegativeButton("Continuar igual",null)
+   .setPositiveButton("Permitir",(d,w)->{
+    try{startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName())));}
+    catch(Exception e){try{startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(Exception ignored){}}
+   }).show();
  }
  private void confirmNetworkAndInstall(){
   ConnectivityManager cm=getSystemService(ConnectivityManager.class);
