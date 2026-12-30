@@ -163,7 +163,6 @@ public final class KaliTorrentDownloader {
                             0, 0, state, cachedSnapshot);
                     lastReport = now;
                 }
-                String diagnostic = alertSnapshot(alertLog);
                 if (now - noPeersSince >= NO_PEERS_LIMIT_NANOS && noPeersSince != 0) {
                     throw new IOException("No BitTorrent peers found for 10 minutes. The Kali tracker could not be "
                             + "reached and DHT did not produce peers on this network.\nTry again on a different "
@@ -178,6 +177,7 @@ public final class KaliTorrentDownloader {
                 if (observer != null && now - lastStallReport >= STALL_REPORT_INTERVAL_NANOS
                         && ((noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
                         || now - noDataSince >= 60_000_000_000L)) {
+                    String diagnostic = alertSnapshot(alertLog);
                     String warning = (noPeersSince != 0 && now - noPeersSince >= 60_000_000_000L)
                             ? "WARNING: no connected peers for 60+ seconds; continuing discovery."
                             : "WARNING: no download data for 60+ seconds; continuing discovery.";

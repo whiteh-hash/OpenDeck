@@ -84,7 +84,7 @@ public final class OpenDeckActivity extends Activity {
   ConnectivityManager cm=getSystemService(ConnectivityManager.class);
   if(cm!=null&&cm.isActiveNetworkMetered()){
    new AlertDialog.Builder(this).setTitle("Uso de datos móviles")
-    .setMessage("Kali Live ARM64 ocupa 4.291.895.296 bytes (aprox. 4,0 GiB). Esta conexión es medida y la descarga puede consumir varios GB. ¿Continuar?")
+    .setMessage("Kali Live ARM64 ocupa "+String.format(java.util.Locale.ROOT,"%,d bytes (aprox. %.1f GiB)",KaliIso.ISO_BYTES,KaliIso.ISO_BYTES/(1024d*1024d*1024d))+". Esta conexión es medida y la descarga puede consumir varios GB. ¿Continuar?")
     .setNegativeButton("Cancelar",null).setPositiveButton("Continuar", (d,w)->startTorrentInstall()).show();
   }else startTorrentInstall();
  }
@@ -129,6 +129,5 @@ public final class OpenDeckActivity extends Activity {
  @Override protected void onPause(){if(receiverRegistered){unregisterReceiver(updates);receiverRegistered=false;}super.onPause();}
  private void clearPendingIsoOffer(){getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().remove("pending_iso_delete").apply();}
  private void refreshStatus(){File rootfs=new File(getFilesDir(),"kali/rootfs");status.setText(rootfs.isDirectory()?"Kali rootfs exists. Runtime readiness is separate.":"Kali rootfs is not installed.");}
- private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
  private static String safe(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
 }
