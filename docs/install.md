@@ -42,4 +42,5 @@ Manifiesto versionado y firmado con clave de release; artefactos identificados p
 - Actualizar paquetes con apt dentro del entorno.
 - Exportar/importar datos personales.
 - Reparar o reinstalar sin destruir datos sin confirmación explícita.
-- Desinstalar borrando rootfs y caché con explicación previa del alcance.
+- Desinstalar borrando rootfs con explicación previa del alcance; no borrar automáticamente el ISO oficial ya verificado guardado para reutilizarlo en la siguiente instalación. Solo una limpieza explícita de caché debe eliminarlo.
+- El ISO manual se recuerda mediante su URI persistible mientras Android conserve el permiso y los datos de OpenDeck; si el archivo o el permiso ya no están disponibles, hay que seleccionarlo otra vez.
