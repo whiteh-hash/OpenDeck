@@ -1,3 +1,10 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
-
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+name: Propuesta
+description: Nueva funcionalidad o mejora de un subsistema
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes:
+      label: Propuesta
+      description: Subsistema del mapa (docs/subsystem-map.md) al que corresponde.
+    validations:
+      required: true

@@ -19,7 +19,7 @@ public final class OpenDeckActivity extends Activity {
  private static final int PICK_ISO=701;
  private TextView status,selected,progressText,terminalStatus;
  private ProgressBar progress;
- private Button copyError,openKali,send,stopSession;
+ private Button copyError,openKali,desktop,tools,send,stopSession;
  private ScrollView terminalScroll;
  private TextView terminalView;
  private EditText terminalInput;
@@ -60,6 +60,8 @@ public final class OpenDeckActivity extends Activity {
   selectedInstall=new Button(this);selectedInstall.setText("Instalar ISO seleccionado");selectedInstall.setEnabled(false);selectedInstall.setVisibility(View.GONE);root.addView(selectedInstall);selectedInstall.setOnClickListener(v->startSelectedIsoInstall());
   cancel=new Button(this);cancel.setText("Cancelar instalación");cancel.setEnabled(false);root.addView(cancel);cancel.setOnClickListener(v->{startService(new Intent(this,InstallService.class).setAction(InstallService.ACTION_CANCEL));cancel.setEnabled(false);});
   openKali=new Button(this);openKali.setText("Abrir Kali");openKali.setEnabled(false);root.addView(openKali);openKali.setOnClickListener(v->startRuntimeSession());
+  desktop=new Button(this);desktop.setText("Escritorio Kali (VNC)");desktop.setEnabled(false);root.addView(desktop);desktop.setOnClickListener(v->startDesktop());
+  tools=new Button(this);tools.setText("Conjuntos de herramientas Kali");tools.setEnabled(false);root.addView(tools);tools.setOnClickListener(v->chooseToolProfile());
   progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);root.addView(progress);
   progressText=new TextView(this);root.addView(progressText);
   copyError=new Button(this);copyError.setText("Copiar error completo");copyError.setVisibility(View.GONE);root.addView(copyError);
@@ -104,6 +106,29 @@ public final class OpenDeckActivity extends Activity {
   Intent service=new Intent(this,RuntimeService.class).setAction(RuntimeService.ACTION_START);
   if(Build.VERSION.SDK_INT>=26)startForegroundService(service);else startService(service);
  }
+ private void startDesktop(){
+  startActivity(new Intent(this,DesktopActivity.class).putExtra(DesktopActivity.EXTRA_PORT,5901));
+ }
+ private void chooseToolProfile(){
+  final String[] profiles={"headless · lo esencial por consola","top10 · herramientas más usadas","default · distribución estándar","everything · suite completa (muy grande)"};
+  new AlertDialog.Builder(this).setTitle("Conjunto de herramientas Kali")
+   .setItems(profiles,(d,which)->installToolProfile(new String[]{"headless","top10","default","everything"}[which]))
+   .setNegativeButton("Cancelar",null).show();
+ }
+ private void installToolProfile(String profile){
+  tools.setEnabled(false);tools.setText("Instalando "+profile+"…");
+  progressText.setText("Installing kali-linux-"+profile+" in the Kali session (apt, needs network, can take long)…");
+  new Thread(()->{
+   try{
+    GuestExecutor.Result r=GuestExecutor.execute(getFilesDir().toPath(),"bash /opendeck/"+ShellLibrary.PROFILES+" "+profile,
+     45L*60*1000,line->runOnUiThread(()->progressText.setText(line)));
+    runOnUiThread(()->{tools.setEnabled(true);tools.setText("Conjuntos de herramientas Kali");
+     progressText.setText((r.ok()?"Perfil instalado ("+profile+"): ":"Fallo ("+r.exitCode+"): ")+lastOf(r.output));
+     appendTerminal("\n[OpenDeck] profile "+profile+" exit="+r.exitCode+"\n");terminalPanel.setVisibility(View.VISIBLE);});
+   }catch(Exception e){runOnUiThread(()->{tools.setEnabled(true);tools.setText("Conjuntos de herramientas Kali");progressText.setText("Profile install failed: "+safe(e));});}
+  },"OpenDeck-profile").start();
+ }
+ private static String lastOf(String output){if(output==null)return "";String[] l=output.trim().split("\n");return l.length>0?l[l.length-1]:"";}
  private void sendTerminal(String line){
   Intent service=new Intent(this,RuntimeService.class).setAction(RuntimeService.ACTION_INPUT).putExtra(RuntimeService.EXTRA_TEXT,line+"\n");
   startService(service);
@@ -215,6 +240,8 @@ public final class OpenDeckActivity extends Activity {
   boolean installed=rootfs.isDirectory();
   status.setText(installed?"Kali rootfs exists. Runtime readiness is separate.":"Kali rootfs is not installed.");
   if(openKali!=null)openKali.setEnabled(installed);
+  if(desktop!=null)desktop.setEnabled(installed);
+  if(tools!=null)tools.setEnabled(installed);
  }
  private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
  private static String safe(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}

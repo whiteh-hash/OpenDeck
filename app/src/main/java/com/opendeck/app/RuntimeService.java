@@ -16,7 +16,21 @@ public final class RuntimeService extends Service {
  private final AtomicLong sequence=new AtomicLong();
  private volatile RuntimeSession session;
  private volatile Thread worker;
- @Override public void onCreate(){super.onCreate();startForeground(NOTIFICATION_ID,NotificationFactory.create(this,"Starting Kali session…"));}
+ private android.os.PowerManager.WakeLock wakeLock;
+ private android.net.wifi.WifiManager.WifiLock wifiLock;
+ @Override public void onCreate(){super.onCreate();startForeground(NOTIFICATION_ID,NotificationFactory.create(this,"Starting Kali session…"));acquireWakeLocks();}
+ @SuppressWarnings("deprecation")
+ private void acquireWakeLocks(){
+  android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+  if(pm!=null){wakeLock=pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"opendeck:runtime");wakeLock.acquire();}
+  android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(android.content.Context.WIFI_SERVICE);
+  if(wifi!=null){wifiLock=wifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,"opendeck:runtime-wifi");wifiLock.acquire();}
+ }
+ @Override public void onDestroy(){
+  if(wakeLock!=null&&wakeLock.isHeld())wakeLock.release();
+  if(wifiLock!=null&&wifiLock.isHeld())wifiLock.release();
+  stopSession();supervisor.close();super.onDestroy();
+ }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   String action=intent==null?null:intent.getAction();
   if(ACTION_STOP.equals(action)){stopSession();return START_NOT_STICKY;}
@@ -46,9 +60,10 @@ public final class RuntimeService extends Service {
    stage="install PRoot engine";
    Path proot=ProotInstaller.ensureInstalled(layout.nativeDir,stage1->broadcast(EVENT_PROOT,stage1));
    Path cache=getCacheDir().toPath();
+   ScriptInstaller.ensureInstalled(layout.scripts);
    Map<String,String>hostEnvironment=ProotInstaller.hostEnvironment(layout.nativeDir,cache);
    stage="start Kali session";
-   List<String[]>binds=new MountPlanner().plan(cache.toFile(),getExternalFilesDir(null));
+   List<String[]>binds=new MountPlanner().plan(cache.toFile(),getExternalFilesDir(null),layout.scripts.toFile());
    session=supervisor.start(proot,rootfs,binds,hostEnvironment);
    broadcast(EVENT_STATE,"RUNNING");
    notifyRunning();
@@ -102,6 +117,5 @@ public final class RuntimeService extends Service {
   android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
   manager.notify(NOTIFICATION_ID,NotificationFactory.create(this,"Kali Linux session running"));
  }
- @Override public void onDestroy(){stopSession();supervisor.close();super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }

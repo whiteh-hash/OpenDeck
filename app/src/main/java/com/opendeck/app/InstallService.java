@@ -15,6 +15,8 @@ public final class InstallService extends Service {
  private static final int NOTIFICATION_ID=42;
  private volatile Thread worker;
  private final AtomicReference<InstallProgress> latest=new AtomicReference<>();
+ private android.os.PowerManager.WakeLock wakeLock;
+ private android.net.wifi.WifiManager.WifiLock wifiLock;
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   if(intent!=null&&ACTION_CANCEL.equals(intent.getAction())){Thread t=worker;if(t!=null)t.interrupt();return START_NOT_STICKY;}
   if(intent==null||(!ACTION_INSTALL.equals(intent.getAction())&&!ACTION_INSTALL_TORRENT.equals(intent.getAction()))){stopSelf(startId);return START_NOT_STICKY;}
@@ -23,7 +25,8 @@ public final class InstallService extends Service {
   boolean torrent=ACTION_INSTALL_TORRENT.equals(intent.getAction());
   Uri uri=torrent?null:Uri.parse(intent.getStringExtra(EXTRA_URI));
   String sha=intent.getStringExtra(EXTRA_SHA);
-  worker=new Thread(()->{try{if(torrent)runTorrentInstall();else runSelectedIsoInstall(uri,sha);}finally{worker=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}},"OpenDeck-Kali-install");
+  acquireWakeLocks();
+  worker=new Thread(()->{try{if(torrent)runTorrentInstall();else runSelectedIsoInstall(uri,sha);}finally{worker=null;releaseWakeLocks();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId);}},"OpenDeck-Kali-install");
   worker.start();
   return START_NOT_STICKY;
  }
@@ -70,6 +73,11 @@ public final class InstallService extends Service {
    }
    stage="install PRoot runtime engine";
    String prootNote="";try{ProotInstaller.ensureInstalled(layout.nativeDir,null);}catch(Exception prootFailure){prootNote=" (PRoot runtime pending: "+safeMessage(prootFailure)+")";}
+   stage="install guest scripts and first-boot customization";
+   try{
+    ScriptInstaller.ensureInstalled(layout.scripts);
+    GuestExecutor.execute(getFilesDir().toPath(),"bash /opendeck/"+ShellLibrary.FIRSTBOOT,60000,null);
+   }catch(Exception scriptFailure){prootNote+=" (guest scripts pending: "+safeMessage(scriptFailure)+")";}
    stage="save post-install cleanup offer";
    getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().putString("pending_iso_delete",iso.toString()).apply();
    publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs activated at "+result.rootfs+prootNote),0,iso.toString());
@@ -124,6 +132,18 @@ public final class InstallService extends Service {
  }
  private static String humanRate(long bytes){if(bytes>=1024L*1024)return String.format(java.util.Locale.ROOT,"%.1f MiB/s",bytes/1048576d);return String.format(java.util.Locale.ROOT,"%.0f KiB/s",bytes/1024d);}
  private static String safeMessage(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
- @Override public void onDestroy(){Thread t=worker;if(t!=null)t.interrupt();super.onDestroy();}
+ @SuppressWarnings("deprecation")
+ private void acquireWakeLocks(){
+  if(wakeLock!=null&&wakeLock.isHeld())return;
+  android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+  if(pm!=null){wakeLock=pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"opendeck:install");wakeLock.acquire();}
+  android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+  if(wifi!=null){wifiLock=wifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,"opendeck:install-wifi");wifiLock.acquire();}
+ }
+ private void releaseWakeLocks(){
+  if(wakeLock!=null&&wakeLock.isHeld()){wakeLock.release();wakeLock=null;}
+  if(wifiLock!=null&&wifiLock.isHeld()){wifiLock.release();wifiLock=null;}
+ }
+ @Override public void onDestroy(){releaseWakeLocks();Thread t=worker;if(t!=null)t.interrupt();super.onDestroy();}
  @Override public android.os.IBinder onBind(Intent intent){return null;}
 }

@@ -5,20 +5,25 @@ device without rooting, using a proot-style runtime.
 
 ## Project status
 
-The **Android installer app under `app/src/main/java` is implemented and
-functional**: it downloads the official Kali torrent, verifies pinned
-identities, extracts the live rootfs and activates it atomically. The
-**runtime is wired end-to-end**: after installation the app downloads the
-pinned PRoot engine (binary, loader, libtalloc, libandroid-shmem — SHA-256
-verified, see `ProotArtifacts`/`ProotInstaller`), spawns the Kali rootfs
-through `RuntimeService` + `RuntimeSupervisor`/`ProotBackend`/`ProotCommandBuilder`,
-and exposes an interactive terminal (`PtyBridge` over the native PTY in
-`kernel/runtime/process_supervisor.cpp`). Everything else in the tree is
-still **scaffold placeholder** (marked `OPENDECK PLACEHOLDER`) and mirrors a
-reference tree structure: `driver/`, `shell/`, `site/`, `setup/`, most of
-`scripts/` and parts of `docs/`. Replace them with the real Kali
-ARM64/Android implementation as the architecture is reviewed; do not treat
-them as working code.
+All the app's subsystems are implemented end-to-end:
+
+- installer (verified official torrent, SquashFS extraction, atomic
+  activation, recovery journal),
+- pinned PRoot engine (ProotArtifacts/ProotInstaller),
+- interactive terminal (native PTY through `RuntimeService`),
+- graphical desktop (`ShellLibrary` desktop.sh + `VncClient`/`VncView`/
+  `DesktopActivity`, with keyboard/mouse/clipboard/resize),
+- audio bridge (`AudioBridgeServer` + AudioTrack sink + audio.sh),
+- guest tool profiles (`GuestExecutor` + profiles.sh),
+- real scripts (build_apk, sign_apk, build_kernel, test_app, make_rootfs,
+  check_tree), README/LICENSE/CHANGELOG/SECURITY/CONTRIBUTING,
+  ADDITIONAL-TERMS and a static site.
+
+The Windows-driver subsystems of the PocketNT reference (`driver/`, `setup/`,
+`shell/`, `tests/guest`, docusaurus site scaffold, kernel NT mirror) are
+**not ported by design** (see `docs/subsystem-map.md`): each directory keeps
+a README documenting the mapping. `scripts/check_tree.py --strict` passes
+with zero placeholder files.
 
 ## Build
 
@@ -40,12 +45,16 @@ need `mksquashfs` and `xorriso` on PATH (squashfs-tools, xorriso packages).
 ## Layout
 
 - `app/src/main/java` — installer app: torrent download (`KaliTorrentDownloader`,
-  `KaliIso`), ISO/SquashFS extraction (`Iso9660Reader`, `SquashFsExtractor`,
-  `SafeTarExtractor`), install coordination/recovery, runtime session glue.
+  `KaliIso`), ISO/SquashFS extraction, install coordination/recovery, PRoot
+  engine install, terminal, VNC desktop, audio bridge, guest executor, tool
+  profiles.
 - `kernel/runtime` — C++ runtime bridge (proot command builder, process
-  supervisor, JNI bridge) built via `app/build.gradle` externalNativeBuild.
-- `driver/`, `shell/`, `site/`, `setup/` — scaffold only (see status above).
-- `docs/` — install/use/architecture docs; some are scaffold.
+  supervisor with PTY, JNI bridge); `kernel/tests` host-side C++ tests
+  (`ctest`).
+- `driver/`, `setup/`, `shell/`, `tests/` — README-only: PocketNT subsystems
+  not ported by design.
+- `docs/` — architecture, subsystem map, roadmap, install.
+- `site/` — static single page.
 
 ## Critical knowledge
 
