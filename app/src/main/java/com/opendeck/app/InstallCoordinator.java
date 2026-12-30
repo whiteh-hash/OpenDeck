@@ -24,11 +24,11 @@ public final class InstallCoordinator {
    downloader.download(plan.manifest,archive,(n,t)->emit(observer,InstallState.DOWNLOADING,n,t,"Downloading rootfs"));
    journal.write(InstallState.VERIFYING,"sha256");emit(observer,InstallState.VERIFYING,0,0,"Verifying SHA-256");verifier.verify(archive,plan.manifest.sha256);
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);journal.write(InstallState.EXTRACTING,"ISO9660/live/filesystem.squashfs");
-   emit(observer,InstallState.EXTRACTING,0,0,"Reading live/filesystem.squashfs from Kali Live ISO");
+   emit(observer,InstallState.EXTRACTING,0,0,"Leyendo live/filesystem.squashfs del ISO Live de Kali");
    try(java.nio.channels.FileChannel channel=java.nio.channels.FileChannel.open(archive,StandardOpenOption.READ)){
     extractor.extract(new Iso9660Reader(ByteSource.of(channel)).open("live/filesystem.squashfs"),layout.staging);
    }
-   journal.write(InstallState.VALIDATING,"rootfs contract");emit(observer,InstallState.VALIDATING,0,0,"Validating Kali ARM64 rootfs");validator.validate(layout.staging);
+   journal.write(InstallState.VALIDATING,"rootfs contract");emit(observer,InstallState.VALIDATING,0,0,"Validando el rootfs Kali ARM64");validator.validate(layout.staging);
    journal.write(InstallState.ACTIVATING,"atomic switch");emit(observer,InstallState.ACTIVATING,0,0,"Activating rootfs");activator.activate(layout.staging,layout.current,layout.backup);
    journal.write(InstallState.READY,"installed");emit(observer,InstallState.READY,1,1,"Kali rootfs ready");return new InstallResult(layout.current,plan.manifest.sha256);
   }catch(IOException|RuntimeException e){try{journal.write(InstallState.FAILED,e.getMessage());}catch(IOException j){e.addSuppressed(j);}throw e;}
@@ -38,38 +38,40 @@ public final class InstallCoordinator {
   if(expectedSha256==null||!expectedSha256.matches("(?i)[0-9a-f]{64}"))throw new IOException("Official SHA-256 is missing or invalid");
   layout.create();
   try(OperationLock lock=OperationLock.acquire(layout.base.resolve("install.lock"))){
-   checkCancelled();emit(observer,InstallState.PREFLIGHT,0,0,"Checking ARM64 device and available storage");
+   checkCancelled();emit(observer,InstallState.PREFLIGHT,0,0,"Comprobando dispositivo ARM64 y espacio disponible");
    if(hostArchitecture!=Architecture.ARM64)throw new IOException("Kali Live ARM64 requires an ARM64 Android device");
-   if(iso.size()<2048L*32)throw new IOException("Selected file is too small to be a Kali Live ISO");
+   if(iso.size()<2048L*32)throw new IOException("El archivo seleccionado es demasiado pequeño para ser un ISO Live de Kali");
    journal.write(InstallState.VERIFYING,"official Kali Live ARM64 ISO SHA-256");
-   emit(observer,InstallState.VERIFYING,0,iso.size(),"Verifying official SHA-256");
+   emit(observer,InstallState.VERIFYING,0,iso.size(),"Verificando el SHA-256 oficial");
    String actual=digest(iso,observer);
-   if(!actual.equalsIgnoreCase(expectedSha256))throw new IOException("SHA-256 mismatch. Expected official Kali value "+expectedSha256+"; received "+actual);
+   if(!actual.equalsIgnoreCase(expectedSha256))throw new IOException("SHA-256 no coincide. Valor oficial de Kali esperado "+expectedSha256+"; received "+actual);
    checkCancelled();
    ByteSource squashfs=new Iso9660Reader(iso).open("live/filesystem.squashfs");
    ByteBuffer superblock=squashfs.read(0,96);
-   if(superblock.getInt(0)!=0x73717368)throw new IOException("ISO live/filesystem.squashfs is not a valid SquashFS image");
+   if(superblock.getInt(0)!=0x73717368)throw new IOException("El live/filesystem.squashfs del ISO no es una imagen SquashFS válida");
    long squashBytes=superblock.getLong(40);
    if(squashBytes<=0||squashBytes>squashfs.size())throw new IOException("Invalid SquashFS size in image");
    long required=Math.max(1L*1024*1024*1024,Math.addExact(Math.multiplyExact(squashBytes,2L),1024L*1024*1024));
    long free=layout.base.toFile().getUsableSpace();
-   if(free<required)throw new IOException("Insufficient storage: need approximately "+human(required)+" free; available "+human(free)+". Free space and try again.");
+   if(free<required)throw new IOException("Espacio insuficiente: se necesitan aprox. "+human(required)+" libres; hay "+human(free)+". Libera espacio e inténtalo de nuevo.");
    checkCancelled();
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);
    journal.write(InstallState.EXTRACTING,"live/filesystem.squashfs");
-   emit(observer,InstallState.EXTRACTING,0,squashBytes,"Extracting live/filesystem.squashfs directly from selected ISO");
+   emit(observer,InstallState.EXTRACTING,0,0,"Extrayendo live/filesystem.squashfs directamente del ISO oficial");
+   // Progress counts decompressed bytes; the expanded tree is larger than the
+   // compressed squashfs, so there is no honest percentage: show the amount only.
    extractor.extract(squashfs,layout.staging,
-    bytes -> emit(observer,InstallState.EXTRACTING,bytes,0,"Extracted "+human(bytes)+" of rootfs data"));
+    bytes -> emit(observer,InstallState.EXTRACTING,bytes,0,"Extraídos "+human(bytes)+" del rootfs"));
    checkCancelled();
-   journal.write(InstallState.VALIDATING,"rootfs contract");emit(observer,InstallState.VALIDATING,0,0,"Validating Kali ARM64 rootfs");validator.validate(layout.staging);
+   journal.write(InstallState.VALIDATING,"rootfs contract");emit(observer,InstallState.VALIDATING,0,0,"Validando el rootfs Kali ARM64");validator.validate(layout.staging);
    checkCancelled();
-   journal.write(InstallState.ACTIVATING,"atomic switch");emit(observer,InstallState.ACTIVATING,0,0,"Activating Kali rootfs");activator.activate(layout.staging,layout.current,layout.backup);
-   journal.write(InstallState.READY,"installed from selected official ISO");emit(observer,InstallState.READY,1,1,"Kali rootfs installed");return new InstallResult(layout.current,actual);
+   journal.write(InstallState.ACTIVATING,"atomic switch");emit(observer,InstallState.ACTIVATING,0,0,"Activando el rootfs de Kali");activator.activate(layout.staging,layout.current,layout.backup);
+   journal.write(InstallState.READY,"installed from selected official ISO");emit(observer,InstallState.READY,1,1,"Rootfs de Kali instalado");return new InstallResult(layout.current,actual);
   } catch(InterruptedIOException e){try{journal.write(InstallState.CANCELLED,e.getMessage());}catch(IOException x){e.addSuppressed(x);}throw e;}
     catch(IOException|RuntimeException e){try{journal.write(InstallState.FAILED,e.getMessage());}catch(IOException x){e.addSuppressed(x);}throw e;}
  }
  private static String digest(ByteSource source,Consumer<InstallProgress> observer)throws IOException{
-  try{MessageDigest md=MessageDigest.getInstance("SHA-256");byte[] b=new byte[1024*1024];long pos=0,total=source.size();while(pos<total){checkCancelled();int n=(int)Math.min(b.length,total-pos);source.readFully(pos,b,0,n);md.update(b,0,n);pos+=n;if(observer!=null)observer.accept(new InstallProgress(InstallState.VERIFYING,pos,total,"Verifying official SHA-256"));}StringBuilder out=new StringBuilder(64);for(byte x:md.digest())out.append(String.format(Locale.ROOT,"%02x",x&255));return out.toString();}
+  try{MessageDigest md=MessageDigest.getInstance("SHA-256");byte[] b=new byte[1024*1024];long pos=0,total=source.size();while(pos<total){checkCancelled();int n=(int)Math.min(b.length,total-pos);source.readFully(pos,b,0,n);md.update(b,0,n);pos+=n;if(observer!=null)observer.accept(new InstallProgress(InstallState.VERIFYING,pos,total,"Verificando el SHA-256 oficial"));}StringBuilder out=new StringBuilder(64);for(byte x:md.digest())out.append(String.format(Locale.ROOT,"%02x",x&255));return out.toString();}
   catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
  }
  private static void checkCancelled()throws InterruptedIOException{if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Installation cancelled");}

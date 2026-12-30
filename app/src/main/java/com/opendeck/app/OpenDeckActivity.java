@@ -181,13 +181,30 @@ public final class OpenDeckActivity extends Activity {
  }
  private static String formatProgress(String state,String detail,long done,long total,long speed,int peers,int seeds){
   StringBuilder b=new StringBuilder();
-  if(state!=null)b.append(state).append(" · ");
-  if(total>0)b.append(String.format(java.util.Locale.ROOT,"%.1f%% · %.2f MB / %.2f MB",Math.min(100d,done*100d/total),done/1000000d,total/1000000d));
-  else b.append("0.0% · 0.00 MB / 0.00 MB");
-  b.append(" · ").append(String.format(java.util.Locale.ROOT,"%.2f MB/s",speed/1000000d));
-  b.append(" · Peers: ").append(peers).append(" · Seeds: ").append(seeds);
+  b.append(stateLabel(state));
+  // A known total shows percent+MB; without one (extraction) only the detail line
+  // advances. READY emits (1,1): total>1 keeps the numeric block off it.
+  if(total>1)b.append(" · ").append(String.format(java.util.Locale.ROOT,"%.1f%% · %.0f MB / %.0f MB",Math.min(100d,done*100d/total),done/1000000d,total/1000000d));
+  // Speed/peers/seeds only make sense while downloading; other phases showed misleading zeros.
+  if("DOWNLOADING".equals(state))b.append(" · ").append(String.format(java.util.Locale.ROOT,"%.2f MB/s",speed/1000000d))
+   .append(" · Peers: ").append(peers).append(" · Seeds: ").append(seeds);
   if(detail!=null&&!detail.isEmpty())b.append("\n").append(detail);
   return b.toString();
+ }
+ private static String stateLabel(String state){
+  if(state==null)return "";
+  switch(state){
+   case "PREFLIGHT":return "Preparando";
+   case "DOWNLOADING":return "Descargando";
+   case "VERIFYING":return "Verificando";
+   case "EXTRACTING":return "Extrayendo";
+   case "VALIDATING":return "Validando";
+   case "ACTIVATING":return "Activando";
+   case "READY":return "Listo";
+   case "FAILED":return "Falló";
+   case "CANCELLED":return "Cancelado";
+   default:return state;
+  }
  }
  /** Shows the animated dragon while the install runs; the numeric counter (progressText) keeps updating. */
  private void showDragonLoader(String state){

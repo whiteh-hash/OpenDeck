@@ -45,7 +45,7 @@ public final class InstallService extends Service {
      result=new InstallCoordinator(layout).installSelectedIso(ByteSource.of(channel),sha,this::publish);
     }
    }
-   publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs installed at "+result.rootfs),0,null);
+   publish(new InstallProgress(InstallState.READY,1,1,"Rootfs de Kali instalado en "+result.rootfs),0,null);
   }catch(Exception e){publishFailure(stage,e);}
  }
  private void runTorrentInstall(){
@@ -57,15 +57,15 @@ public final class InstallService extends Service {
    long minimum=KaliIso.ISO_BYTES+1024L*1024*1024;
    stage="check available storage";
    long free=layout.base.toFile().getUsableSpace();
-   if(free<minimum)throw new IOException("Insufficient free storage for the 4.29 GB Kali ISO download. Need at least "+minimum+" bytes before downloading.");
-   publish(new InstallProgress(InstallState.PREFLIGHT,0,0,"Checking storage and preparing official Kali torrent"),0,null);
+   if(free<minimum)throw new IOException("Espacio insuficiente para descargar el ISO de Kali de 4,29 GB. Se necesitan al menos "+minimum+" bytes antes de descargar.");
+   publish(new InstallProgress(InstallState.PREFLIGHT,0,0,"Comprobando espacio y preparando el torrent oficial de Kali"),0,null);
    stage="download official Kali torrent";
    KaliTorrentDownloader downloader=new KaliTorrentDownloader();
    iso=downloader.download(layout.downloads,(done,total,speed,peers,seeds,torrentState,trackerAlerts)->publish(
-    new InstallProgress(InstallState.DOWNLOADING,done,total,"Downloading official Kali 2026.4 ARM64 via BitTorrent"),
+    new InstallProgress(InstallState.DOWNLOADING,done,total,"Descargando Kali 2026.4 ARM64 oficial por BitTorrent"),
     speed,null,peers,seeds));
    stage="verify official ISO SHA-256 and inspect image";
-   publish(new InstallProgress(InstallState.VERIFYING,0,iso.toFile().length(),"Verifying official Kali SHA-256"),0,null);
+   publish(new InstallProgress(InstallState.VERIFYING,0,iso.toFile().length(),"Verificando el SHA-256 oficial de Kali"),0,null);
    InstallResult result;
    stage="extract, validate and activate Kali rootfs";
    try(FileChannel channel=FileChannel.open(iso,StandardOpenOption.READ)){
@@ -80,13 +80,13 @@ public final class InstallService extends Service {
    }catch(Exception scriptFailure){prootNote+=" (guest scripts pending: "+safeMessage(scriptFailure)+")";}
    stage="save post-install cleanup offer";
    getSharedPreferences("opendeck_installer",MODE_PRIVATE).edit().putString("pending_iso_delete",iso.toString()).apply();
-   publish(new InstallProgress(InstallState.READY,1,1,"Kali rootfs activated at "+result.rootfs+prootNote),0,iso.toString());
+   publish(new InstallProgress(InstallState.READY,1,1,"Rootfs de Kali activado en "+result.rootfs+prootNote),0,iso.toString());
   }catch(Exception e){publishFailure(stage,e);}
  }
  private void publishFailure(String stage,Exception e){
   StringWriter trace=new StringWriter();
   e.printStackTrace(new PrintWriter(trace));
-  String message=(e instanceof InterruptedIOException?"Installation cancelled":"Installation failed")
+  String message=(e instanceof InterruptedIOException?"Instalación cancelada":"La instalación falló")
     +"\nStage: "+stage+"\nCause: "+e.getClass().getName()
     +(e.getMessage()==null?"":": "+e.getMessage())
     +"\n\nFull exception:\n"+trace;
