@@ -24,6 +24,8 @@ public final class SquashFsExtractor {
      * extraction does not retain a sizeable part of the rootfs in memory. */
     private static final int FRAGMENT_CACHE_BLOCKS = 32;
     private static final int FRAGMENT_CACHE_BYTES = 8 * 1024 * 1024;
+    private static final long PROGRESS_INTERVAL_BYTES = 64L * 1024 * 1024;
+    private static final long PROGRESS_INTERVAL_NANOS = 250_000_000L;
 
     private final long maxBytes;
     private final int maxEntries;
@@ -42,6 +44,8 @@ public final class SquashFsExtractor {
     private final Map<Long, byte[]> fragmentCache =
             new LinkedHashMap<>(16, 0.75f, true);
     private int fragmentCacheBytes;
+    private long lastProgressBytes = -1;
+    private long lastProgressNanos;
 
     public SquashFsExtractor(long maxBytes, int maxEntries) {
         if (maxBytes <= 0 || maxEntries <= 0) throw new IllegalArgumentException();
@@ -64,6 +68,8 @@ public final class SquashFsExtractor {
         metadataCache.clear();
         fragmentCache.clear();
         fragmentCacheBytes = 0;
+        lastProgressBytes = -1;
+        lastProgressNanos = 0;
         try {
             ByteBuffer s = source.read(0, 96);
             if (s.getInt(0) != 0x73717368 || s.getShort(28) != 4) throw new IOException("Not a SquashFS 4 filesystem");
@@ -86,6 +92,7 @@ public final class SquashFsExtractor {
             directories.add(root.number);
             directory(root, destination, 0);
             permissions(destination, root.mode | 0700);
+            emitProgress(true);
         } finally {
             // Do not retain image data after extraction, especially on memory-constrained phones.
             metadataCache.clear();
@@ -330,7 +337,23 @@ public final class SquashFsExtractor {
     private void count(long bytes) throws IOException {
         written += bytes;
         if (written > maxBytes) throw new IOException("Expanded rootfs exceeds size limit");
-        if (progressObserver != null) progressObserver.accept(written);
+        emitProgress(false);
+    }
+
+    private void emitProgress(boolean force) {
+        if (progressObserver == null) return;
+        long now = System.nanoTime();
+        if (!force && lastProgressBytes >= 0
+                && written - lastProgressBytes < PROGRESS_INTERVAL_BYTES
+                && now - lastProgressNanos < PROGRESS_INTERVAL_NANOS) {
+            return;
+        }
+        if (force && lastProgressBytes == written) return;
+        progressObserver.accept(written);
+        lastProgressBytes = written;
+        // Measure after the callback: a slow Android notification must not
+        // make every subsequent file look like an expired progress interval.
+        lastProgressNanos = System.nanoTime();
     }
 
     private void file(Inode i, Path out) throws IOException {

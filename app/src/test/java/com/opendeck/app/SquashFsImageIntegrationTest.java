@@ -90,7 +90,11 @@ public class SquashFsImageIntegrationTest {
 
                 Path output = temp.resolve("extracted-rootfs");
                 CountingByteSource counted = new CountingByteSource(embedded);
-                new SquashFsExtractor(64L * 1024 * 1024, 5000).extract(counted, output);
+                int[] progressEvents = {0};
+                new SquashFsExtractor(64L * 1024 * 1024, 5000).extract(counted, output,
+                        bytes -> progressEvents[0]++);
+                assertTrue("Progress must be throttled instead of notifying once per file; events="
+                        + progressEvents[0], progressEvents[0] < 500);
                 // The old extractor needs at least three source reads for each of
                 // the 900 non-empty files: two metadata reads and one data read.
                 assertTrue("Shared metadata and fragments must not be read once per file; reads="
