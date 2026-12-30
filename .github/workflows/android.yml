@@ -9,6 +9,7 @@ on:
       - "settings.gradle"
       - "build.gradle"
       - "gradle.properties"
+      - "scripts/bench.sh"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
@@ -49,6 +50,8 @@ jobs:
           xorriso -version
       - name: Run unit and real image integration tests
         run: gradle :app:testDebugUnitTest --no-daemon
+      - name: Run reproducible SquashFS performance benchmark
+        run: gradle :app:testDebugUnitTest --tests com.opendeck.app.SquashFsPerformanceBenchmarkTest --no-daemon
       - name: Print JUnit test results
         if: always()
         run: |
