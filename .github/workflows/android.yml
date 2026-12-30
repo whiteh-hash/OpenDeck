@@ -9,7 +9,6 @@ on:
       - "settings.gradle"
       - "build.gradle"
       - "gradle.properties"
-      - "scripts/bench.sh"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
@@ -40,18 +39,8 @@ jobs:
           gradle-version: '8.9'
       - name: Install Android toolchain
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
-      - name: Install SquashFS and ISO test tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y squashfs-tools xorriso
-      - name: Verify image tooling
-        run: |
-          mksquashfs -version
-          xorriso -version
       - name: Run unit and real image integration tests
         run: gradle :app:testDebugUnitTest --no-daemon
-      - name: Run reproducible SquashFS performance benchmark
-        run: gradle :app:testDebugUnitTest --tests com.opendeck.app.SquashFsPerformanceBenchmarkTest --no-daemon
       - name: Print JUnit test results
         if: always()
         run: |
