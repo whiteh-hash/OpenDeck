@@ -57,11 +57,18 @@ public final class InstallCoordinator {
    checkCancelled();
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);
    journal.write(InstallState.EXTRACTING,"live/filesystem.squashfs");
-   emit(observer,InstallState.EXTRACTING,0,0,"Extrayendo live/filesystem.squashfs directamente del ISO oficial");
-   // Progress counts decompressed bytes; the expanded tree is larger than the
-   // compressed squashfs, so there is no honest percentage: show the amount only.
+   // Metadata-only inventory: the exact uncompressed size and entry count. The
+   // squashfs expands ~2.4x (gzip), so the ISO size says nothing about the rootfs.
+   SquashFsInventory.Result inventory=SquashFsInventory.inventory(squashfs);
+   journal.write(InstallState.EXTRACTING,"rootfs "+inventory.human()+" en "+inventory.entries+" entradas");
+   checkCancelled();
+   emit(observer,InstallState.EXTRACTING,0,inventory.bytes,"Rootfs descomprimido: "+inventory.human()+" ("+inventory.entries+" archivos)");
+   // Free space must cover the real expanded tree plus a margin, not the ISO size.
+   long requiredExtraction=inventory.bytes+512L*1024*1024;
+   long freeExtraction=layout.base.toFile().getUsableSpace();
+   if(freeExtraction<requiredExtraction)throw new IOException("Espacio insuficiente para extraer: se necesitan "+human(requiredExtraction)+" libres (el rootfs descomprimido pesa "+inventory.human()+"); hay "+human(freeExtraction)+".");
    extractor.extract(squashfs,layout.staging,
-    bytes -> emit(observer,InstallState.EXTRACTING,bytes,0,"Extraídos "+human(bytes)+" del rootfs"));
+    bytes -> emit(observer,InstallState.EXTRACTING,bytes,inventory.bytes,"Extraídos "+human(bytes)+" de "+inventory.human()));
    checkCancelled();
    journal.write(InstallState.VALIDATING,"rootfs contract");emit(observer,InstallState.VALIDATING,0,0,"Validando el rootfs Kali ARM64");validator.validate(layout.staging);
    checkCancelled();
