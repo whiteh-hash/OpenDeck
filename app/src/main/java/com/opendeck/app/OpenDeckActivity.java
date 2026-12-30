@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 public final class OpenDeckActivity extends Activity {
  private static final int PICK_ISO=701;
  private TextView status,selected,progressText,terminalStatus;
- private ProgressBar progress;
+ private ImageView dragonLoader;
  private Button copyError,openKali,desktop,tools,send,stopSession;
  private ScrollView terminalScroll;
  private TextView terminalView;
@@ -33,7 +33,7 @@ public final class OpenDeckActivity extends Activity {
   long done=i.getLongExtra(InstallService.EXTRA_DONE,0),total=i.getLongExtra(InstallService.EXTRA_TOTAL,0),speed=i.getLongExtra(InstallService.EXTRA_SPEED,0);
   int peers=i.getIntExtra(InstallService.EXTRA_PEERS,0),seeds=i.getIntExtra(InstallService.EXTRA_SEEDS,0);
   progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds));
-  progress.setIndeterminate(total<=0);if(total>0)progress.setProgress((int)Math.min(1000,done*1000/total));
+  showDragonLoader(state);
   copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
   if("READY".equals(state)||"FAILED".equals(state)||"CANCELLED".equals(state)){
    install.setEnabled(true);install.setText("FAILED".equals(state)?"Reintentar descarga":"Instalar Kali");selectedInstall.setEnabled(selectedUri!=null);cancel.setEnabled(false);refreshStatus();
@@ -62,7 +62,12 @@ public final class OpenDeckActivity extends Activity {
   openKali=new Button(this);openKali.setText("Abrir Kali");openKali.setEnabled(false);root.addView(openKali);openKali.setOnClickListener(v->startRuntimeSession());
   desktop=new Button(this);desktop.setText("Escritorio Kali (VNC)");desktop.setEnabled(false);root.addView(desktop);desktop.setOnClickListener(v->startDesktop());
   tools=new Button(this);tools.setText("Conjuntos de herramientas Kali");tools.setEnabled(false);root.addView(tools);tools.setOnClickListener(v->chooseToolProfile());
-  progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);root.addView(progress);
+  dragonLoader=new ImageView(this);
+  dragonLoader.setImageResource(R.drawable.kali_dragon_loader);
+  dragonLoader.setVisibility(View.GONE);
+  LinearLayout.LayoutParams dragonParams=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,LinearLayout.LayoutParams.WRAP_CONTENT);
+  dragonParams.gravity=android.view.Gravity.CENTER_HORIZONTAL;dragonParams.topMargin=24;dragonParams.bottomMargin=8;
+  dragonLoader.setLayoutParams(dragonParams);root.addView(dragonLoader);
   progressText=new TextView(this);root.addView(progressText);
   copyError=new Button(this);copyError.setText("Copiar error completo");copyError.setVisibility(View.GONE);root.addView(copyError);
   copyError.setOnClickListener(v->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("OpenDeck installation error",progressText.getText()));Toast.makeText(this,"Error copiado",Toast.LENGTH_SHORT).show();});
@@ -166,8 +171,7 @@ public final class OpenDeckActivity extends Activity {
   int peers=p.getInt("last_peers",0),seeds=p.getInt("last_seeds",0);
   String detail=p.getString("last_detail","");
   progressText.setText(formatProgress(state,detail,done,total,speed,peers,seeds));
-  progress.setIndeterminate(total<=0 && !("FAILED".equals(state)||"READY".equals(state)||"CANCELLED".equals(state)));
-  if(total>0)progress.setProgress((int)Math.min(1000,done*1000/total));
+  showDragonLoader(state);
   copyError.setVisibility("FAILED".equals(state)?View.VISIBLE:View.GONE);
   if("FAILED".equals(state)||"READY".equals(state)||"CANCELLED".equals(state)){
    install.setEnabled(true);install.setText("FAILED".equals(state)?"Reintentar descarga":"Instalar Kali");cancel.setEnabled(false);
@@ -184,6 +188,16 @@ public final class OpenDeckActivity extends Activity {
   b.append(" · Peers: ").append(peers).append(" · Seeds: ").append(seeds);
   if(detail!=null&&!detail.isEmpty())b.append("\n").append(detail);
   return b.toString();
+ }
+ /** Shows the animated dragon while the install runs; the numeric counter (progressText) keeps updating. */
+ private void showDragonLoader(String state){
+  boolean active=state!=null&&!("READY".equals(state)||"FAILED".equals(state)||"CANCELLED".equals(state));
+  dragonLoader.setVisibility(active?View.VISIBLE:View.GONE);
+  android.graphics.drawable.Drawable d=dragonLoader.getDrawable();
+  if(d instanceof android.graphics.drawable.Animatable){
+   if(active)((android.graphics.drawable.Animatable)d).start();
+   else ((android.graphics.drawable.Animatable)d).stop();
+  }
  }
  private void confirmNetworkAndInstall(){
   ConnectivityManager cm=getSystemService(ConnectivityManager.class);
@@ -212,7 +226,7 @@ public final class OpenDeckActivity extends Activity {
  }
  private void startInstallService(Intent service){
   if(Build.VERSION.SDK_INT>=26)startForegroundService(service);else startService(service);
-  install.setEnabled(false);selectedInstall.setEnabled(false);cancel.setEnabled(true);progress.setIndeterminate(true);progressText.setText("Starting foreground installation service…");
+  install.setEnabled(false);selectedInstall.setEnabled(false);cancel.setEnabled(true);showDragonLoader("PREFLIGHT");progressText.setText("Starting foreground installation service…");
  }
  private void offerIsoDeletion(String path){
   if(path.equals(lastOfferedIso))return;lastOfferedIso=path;
