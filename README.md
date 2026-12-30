@@ -1,38 +1,92 @@
 # OpenDeck
 
-**OpenDeck is an independent Android project for running a Kali Linux ARM64 userland on Android.** It is not a Windows compatibility layer, a virtual machine, or a Linux kernel replacement.
+**Kali Linux ARM64 en tu teléfono Android — sin root, sin VM, sin segundo kernel.**
 
-## Technical direction
+OpenDeck instala el userland oficial de Kali Linux 2026.4 (live, ARM64) en el
+almacenamiento privado de la app y lo ejecuta con el motor PRoot: el kernel
+sigue siendo el de Android, los procesos de Kali corren nativos en el UID de
+la aplicación, con terminal interactiva, escritorio gráfico por VNC, puente de
+audio y perfiles de herramientas.
 
-- Android remains the host OS and supplies the Linux kernel, process isolation by app UID, device APIs, graphics, audio and network connectivity.
-- Kali supplies the ARM64 userland and packages.
-- The first runtime backend is planned around PRoot for unrooted devices. PRoot is not a kernel or a VM, and its performance and compatibility limits are explicit.
-- Rootfs installation is designed to be signed, hash-verified, staged, validated and recoverable.
-- Terminal and session lifecycle are the first product milestones. Graphical desktop, GPU, audio and advanced device access are separate capabilities and remain experimental until tested on real hardware.
+```text
+Instalar (torrent oficial verificado) → Terminal Kali (PTY nativo)
+                                      → Escritorio Kali (X+VNC en el guest, visor RFB en la app)
+                                      → Audio Kali → Android (pulseaudio → AudioTrack)
+                                      → Perfiles kali-linux-{headless,top10,default,everything}
+```
 
-## Architecture and engineering documents
+## Estado
 
-- [Architecture](docs/architecture.md)
-- [Rootfs installation and recovery](docs/install.md)
-- [End-to-end system flows: install, loading, boot, services and shutdown](docs/system-flows.md)
-- [Subsystem mapping and independent redesign](docs/subsystem-map.md)
-- [Hardware compatibility and test matrix](docs/hardware.md)
-- [Build, development and verification process](docs/development.md)
+| Subsistema | Estado |
+|---|---|
+| Instalador por torrent oficial (SHA-256 fijados) | implementado |
+| Extracción ISO9660/SquashFS + activación atómica con rollback | implementado |
+| Motor PRoot fijado (binario+loader+libs desde Termux, verificado) | implementado |
+| Terminal interactivo (PTY nativo C++ + JNI) | implementado |
+| Escritorio gráfico (VNC/RFB) + teclado/ratón/clipboard/resize | implementado |
+| Puente de audio (pulseaudio monitor → AudioTrack) | implementado |
+| Perfiles de herramientas en el guest (apt) | implementado |
+| Drivers Windows / D3D / WASAPI / SxS (`driver/`, `setup/`, `shell/` de la referencia PocketNT) | **no portados por diseño** (ver `docs/subsystem-map.md`) |
 
-## Repository status
+Rama de referencia de arquitectura: `docs/architecture.md`. La correspondencia
+con la estructura estudiada de PocketNT y las decisiones de qué se porta y qué
+no: `docs/subsystem-map.md`.
 
-The current repository is a **structural scaffold**, not a working application. Its path layout was informed by a structural study of PocketNT, but OpenDeck is independently designed and implemented. The earlier tree replication reused a placeholder blob across many paths; those paths do not contain PocketNT source code and must not be mistaken for working modules.
+## Requisitos
 
-The architecture documents are design specifications. No APK, runtime backend, Kali rootfs installer, GUI bridge, GPU bridge or device compatibility claim is considered implemented until code is present, CI passes and device evidence is recorded.
+- Teléfono Android **ARM64**, Android 9+ (API 28+).
+- ~5 GiB libres para el ISO + rootfs (el ISO puede borrarse tras instalar).
+- Red para el torrent (1.º arranque) y apt del guest.
 
-## Project boundaries
+## Build
 
-- Target: Kali Linux ARM64 userland on Android ARM64.
-- Not in scope: PocketNT's Windows/NT kernel, Windows loader, Windows drivers, Windows userland or Windows application compatibility.
-- No claim of root access from inside PRoot.
-- No claim of raw networking, monitor mode, packet injection, GPU acceleration, Wayland integration or audio support without capability detection and device testing.
-- No silent access to shared phone storage; user-granted Storage Access Framework access only.
+```bash
+scripts/build_apk.sh          # APK debug → app/build/outputs/apk/debug/
+scripts/sign_apk.sh           # APK release firmado (genera keystore local si falta)
+scripts/build_kernel.sh       # .so del runtime nativo standalone (NDK arm64-v8a)
+scripts/test_app.sh           # suite de tests (necesita mksquashfs + xorriso)
+python3 scripts/make_rootfs.py 2026.4 --check   # verifica los pins contra upstream
+python3 scripts/check_tree.py                   # auditoría implemented vs scaffold
+```
 
-## Verification policy
+Toolchain: JDK 17+, Android SDK (compileSdk 35, NDK 27, CMake 3.22.1+). El
+Gradle wrapper (8.10.2) está incluido.
 
-Every feature must be labelled as designed, prototype, implemented, tested on a named device, blocked or unsupported. A directory, placeholder, diagram or design document is not evidence of implementation.
+## Uso
+
+1. **Instalar Kali** — descarga el torrent oficial (verificado por SHA-256
+   fijado) y activa el rootfs de forma atómica con journal de recuperación.
+2. **Abrir Kali** — terminal de login interactivo en la propia app.
+3. **Escritorio Kali (VNC)** — arranca X+tigervnc+openbox dentro del guest y
+   muestra el escritorio; teclado, ratón táctil (tap=click, arrastrar=mover,
+   pulsación larga=clic derecho) y portapapeles bidireccional.
+4. **Audio** — puente pulseaudio→AudioTrack del teléfono.
+5. **Conjuntos de herramientas** — instala metapaquetes de Kali en el rootfs
+   (`headless`, `top10`, `default`, `everything`).
+
+## Seguridad y honestidad del modelo
+
+- Todas las identidades están **fijadas por hash**: ISO, torrent, paquetes
+  PRoot (repo estable de Termux). Nada se autodescubre por URL.
+- El "root" del guest no es root de Android: PRoot traduce en espacio de
+  usuario; no hay aislamiento tipo VM/namespaces. Trátalo como una
+  herramienta personal, no como un sandbox hostil.
+- Los trackers del torrent se fijan en `KaliIso.TORRENT_TRACKERS` (workaround
+  del bug libtorrent4j #304) — ver `AGENTS.md` antes de actualizar la
+  dependencia.
+
+## Licencias
+
+Código de OpenDeck: ver `LICENSE`. Los artefactos de terceros que la app
+descarga y verifica conservan sus licencias originales: Kali (paquetes GPL y
+propios), PRoot/libtalloc/libandroid-shmem (GPL/LGPL, binarios del repo
+estable de Termux), libtorrent4j (MIT, ya anotada en el APK). Detalles en
+`ADDITIONAL-TERMS.md`.
+
+## Créditos
+
+La separación de responsabilidades se estudió sobre la estructura pública de
+[PocketNT](https://github.com/everettjf/PocketNT) (runtime de user-mode NT
+para Windows sobre Android). **No se copia ni una línea de su código**: la
+correspondencia de subsistemas y qué se rediseña está documentada en
+`docs/subsystem-map.md`.

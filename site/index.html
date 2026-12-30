@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenDeck — Kali Linux ARM64 en Android</title>
+<style>
+ :root{--bg:#0d1117;--fg:#e6edf3;--ac:#8b949e;--kali:#367f9a;--ok:#3fb950}
+ *{box-sizing:border-box}
+ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+ header{padding:64px 24px 32px;text-align:center;background:linear-gradient(180deg,#161b22,#0d1117);border-bottom:1px solid #21262d}
+ h1{margin:0;font-size:2.6rem;letter-spacing:.04em}
+ .tag{color:var(--ac);margin-top:8px}
+ .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));max-width:960px;margin:48px auto;padding:0 24px}
+ .card{background:#161b22;border:1px solid #21262d;border-radius:12px;padding:20px}
+ .card h3{margin:0 0 8px;color:var(--kali)}
+ .card p{margin:0;color:var(--ac);font-size:.95rem}
+ code,pre{font-family:ui-monospace,monospace;font-size:.9em;background:#0d1117;border:1px solid #21262d;border-radius:6px}
+ code{padding:2px 6px}
+ pre{padding:14px;overflow:auto}
+ .flow{max-width:720px;margin:0 auto 48px;padding:0 24px;color:var(--ac)}
+ footer{text-align:center;padding:32px;color:var(--ac);border-top:1px solid #21262d;font-size:.9rem}
+ .ok{color:var(--ok)}
+</style>
+</head>
+<body>
+<header>
+ <h1>OpenDeck</h1>
+ <div class="tag">Kali Linux ARM64 en tu teléfono — sin root, sin VM, sin segundo kernel</div>
+</header>
+<div class="flow">
+ <pre>$ Instalar Kali  →  torrent oficial verificado  →  rootfs activado
+$ Abrir Kali    →  terminal interactivo en la app
+$ Escritorio    →  X + VNC en el guest, visor en Android
+$ Audio         →  pulseaudio del guest → altavoz del teléfono</pre>
+</div>
+<div class="grid">
+ <div class="card"><h3>Instalador verificado</h3><p>ISO live oficial por torrent con SHA-256 fijado del ISO y del .torrent; activación atómica con backup y journal de recuperación.</p></div>
+ <div class="card"><h3>Runtime nativo</h3><p>PRoot anclado y verificado, PTY en C++ propio, terminal de login en la propia app con sesión en foreground.</p></div>
+ <div class="card"><h3>Escritorio</h3><p>Cliente VNC/RFB propio: teclado, ratón táctil, portapapeles bidireccional y resize del escritorio.</p></div>
+ <div class="card"><h3>Audio y perfiles</h3><p>Puente pulseaudio→AudioTrack y perfiles de herramientas Kali (headless · top10 · default · everything) instalables desde la app.</p></div>
+</div>
+<div class="flow">
+ <p><span class="ok">●</span> Estado: los subsistemas de la app están implementados; los drivers de la referencia (D3D/WASAPI/SxS) no se portan por diseño. Código y detalles en
+ <a href="https://github.com/whiteh-hash/OpenDeck" style="color:var(--kali)">GitHub</a>.</p>
+</div>
+<footer>OpenDeck · la estructura se estudió sobre PocketNT (GPL) sin copiar código · Kali y sus paquetes conservan sus licencias originales</footer>
+</body>
+</html>

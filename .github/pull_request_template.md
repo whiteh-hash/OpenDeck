@@ -1,3 +1,9 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
+## Qué cambia
 
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+## Subsistema del mapa
+(docs/subsystem-map.md)
+
+## Verificación
+- [ ] `scripts/test_app.sh` pasa
+- [ ] `scripts/build_kernel.sh` compila (si toca nativo)
+- [ ] No se copia código de PocketNT ni de otros GPL estudiados

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kali dragon loader: LoopSpin (dragon, 2.5s), OuterRingSpin (ring, 6.5s
+     counter-clockwise) and DragonPulse (halo alpha). Regenerable from
+     kali_dragon_rive.zip; see the Rive scene scene.rml for the source design. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:drawable="@drawable/kali_dragon_static">
+  <target android:name="kali_dragon">
+    <aapt:attr name="android:animation">
+      <objectAnimator android:propertyName="rotation"
+        android:valueFrom="0" android:valueTo="360"
+        android:duration="2500" android:repeatMode="restart"
+        android:repeatCount="infinite"
+        android:interpolator="@android:anim/linear_interpolator"/>
+    </aapt:attr>
+  </target>
+  <target android:name="outer_ring">
+    <aapt:attr name="android:animation">
+      <objectAnimator android:propertyName="rotation"
+        android:valueFrom="360" android:valueTo="0"
+        android:duration="6500" android:repeatMode="restart"
+        android:repeatCount="infinite"
+        android:interpolator="@android:anim/linear_interpolator"/>
+    </aapt:attr>
+  </target>
+  <target android:name="halo_group">
+    <aapt:attr name="android:animation">
+      <objectAnimator android:propertyName="alpha"
+        android:valueFrom="1" android:valueTo="0.45"
+        android:duration="1250" android:repeatMode="reverse"
+        android:repeatCount="infinite"
+        android:interpolator="@android:anim/accelerate_decelerate_interpolator"/>
+    </aapt:attr>
+  </target>
+</animated-vector>

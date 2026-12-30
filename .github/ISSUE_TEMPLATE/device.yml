@@ -1,3 +1,21 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
-
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+name: Problema en dispositivo
+description: Comportamiento erróneo en un teléfono concreto
+labels: ["device"]
+body:
+  - type: textarea
+    attributes:
+      label: Qué pasó
+      description: Incluye el texto completo del error (botón "Copiar error completo").
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Modelo de teléfono y versión de Android
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Subsistema
+      options: [instalador, terminal, escritorio VNC, audio, perfiles, otro]
+    validations:
+      required: true

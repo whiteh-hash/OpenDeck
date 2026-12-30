@@ -1,3 +1,45 @@
-OPENDECK PLACEHOLDER — structure scaffold only.
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="620" viewBox="0 0 880 620" font-family="system-ui,sans-serif">
+<defs>
+<marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 Z" fill="#8b949e"/></marker>
+</defs>
+<rect width="880" height="620" fill="#0d1117"/>
+<text x="440" y="40" text-anchor="middle" fill="#e6edf3" font-size="22" font-weight="bold">OpenDeck · Kali ARM64 sobre el kernel Android</text>
 
-This path mirrors a path in the PocketNT reference tree. No PocketNT source code or binary is copied here. Replace this placeholder with the corresponding Kali Linux ARM64 / Android implementation after architecture review.
+<rect x="40" y="70" width="800" height="500" rx="12" fill="#161b22" stroke="#21262d"/>
+<text x="60" y="98" fill="#8b949e" font-size="13">Android host (UID de la app)</text>
+
+<rect x="70" y="115" width="180" height="64" rx="8" fill="#1f2630" stroke="#367f9a"/>
+<text x="160" y="152" text-anchor="middle" fill="#e6edf3" font-size="14">UI Android</text>
+<rect x="270" y="115" width="180" height="64" rx="8" fill="#1f2630" stroke="#367f9a"/>
+<text x="360" y="144" text-anchor="middle" fill="#e6edf3" font-size="13">Instalador</text>
+<text x="360" y="162" text-anchor="middle" fill="#8b949e" font-size="11">torrent verificado · activación atómica</text>
+<rect x="470" y="115" width="180" height="64" rx="8" fill="#1f2630" stroke="#367f9a"/>
+<text x="560" y="144" text-anchor="middle" fill="#e6edf3" font-size="13">Servicios foreground</text>
+<text x="560" y="162" text-anchor="middle" fill="#8b949e" font-size="11">instalación · sesión runtime</text>
+<rect x="660" y="115" width="150" height="64" rx="8" fill="#1f2630" stroke="#367f9a"/>
+<text x="735" y="144" text-anchor="middle" fill="#e6edf3" font-size="13">Escritorio VNC</text>
+<text x="735" y="162" text-anchor="middle" fill="#8b949e" font-size="11">RFB · clipboard · input</text>
+
+<rect x="70" y="205" width="740" height="72" rx="8" fill="#1f2630" stroke="#8b949e"/>
+<text x="440" y="235" text-anchor="middle" fill="#e6edf3" font-size="15">Runtime Supervisor nativo (JNI · C++)</text>
+<text x="440" y="258" text-anchor="middle" fill="#8b949e" font-size="12">spawn/execve · PTY (grantpt/unlockpt) · señales al grupo · entorno host de PRoot</text>
+
+<rect x="70" y="300" width="360" height="60" rx="8" fill="#1f2630" stroke="#367f9a"/>
+<text x="250" y="325" text-anchor="middle" fill="#e6edf3" font-size="14">Motor PRoot (verificado)</text>
+<text x="250" y="345" text-anchor="middle" fill="#8b949e" font-size="11">binario · loader · libtalloc · libandroid-shmem</text>
+<rect x="470" y="300" width="340" height="60" rx="8" fill="#1f2630" stroke="#8b949e"/>
+<text x="640" y="325" text-anchor="middle" fill="#e6edf3" font-size="14">Puente de audio</text>
+<text x="640" y="345" text-anchor="middle" fill="#8b949e" font-size="11">pulseaudio monitor → PCM → AudioTrack</text>
+
+<rect x="70" y="385" width="740" height="130" rx="10" fill="#12261f" stroke="#3fb950"/>
+<text x="440" y="415" text-anchor="middle" fill="#3fb950" font-size="15" font-weight="bold">Kali Linux ARM64 (rootfs oficial)</text>
+<text x="440" y="440" text-anchor="middle" fill="#e6edf3" font-size="12">/bin/bash login · terminal PTY · X + tigervnc + openbox (escritorio)</text>
+<text x="440" y="460" text-anchor="middle" fill="#e6edf3" font-size="12">pulseaudio (audio) · apt · perfiles kali-linux-* · /opendeck (scripts bind)</text>
+<text x="440" y="480" text-anchor="middle" fill="#8b949e" font-size="11">almacenamiento privado de la app · staging · backup · journal de instalación</text>
+
+<line x1="440" y1="277" x2="440" y2="300" stroke="#8b949e" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="440" y1="360" x2="440" y2="385" stroke="#8b949e" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="70" y="535" width="740" height="26" rx="6" fill="#0d1117" stroke="#21262d"/>
+<text x="440" y="553" text-anchor="middle" fill="#8b949e" font-size="12">Kernel de Android · Binder · gráficos · audio · red (sin root, sin VM, sin segundo kernel)</text>
+<text x="440" y="600" text-anchor="middle" fill="#8b949e" font-size="11">drivers Windows de la referencia PocketNT: no portados por diseño (docs/subsystem-map.md)</text>
+</svg>
