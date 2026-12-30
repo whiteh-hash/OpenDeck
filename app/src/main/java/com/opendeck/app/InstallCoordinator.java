@@ -20,9 +20,20 @@ public final class InstallCoordinator {
   layout.create();try(OperationLock lock=OperationLock.acquire(layout.base.resolve("install.lock"))){
    emit(observer,InstallState.PREFLIGHT,0,0,"Checking device and storage");if(hostArchitecture!=Architecture.ARM64)throw new IOException("Kali ARM64 requires an ARM64 Android device");
    journal.write(InstallState.PREFLIGHT,"preflight");Path archive=layout.downloads.resolve("kali-live-arm64.iso");
-   emit(observer,InstallState.DOWNLOADING,0,plan.manifest.expectedBytes,"Downloading rootfs");
-   downloader.download(plan.manifest,archive,(n,t)->emit(observer,InstallState.DOWNLOADING,n,t,"Downloading rootfs"));
-   journal.write(InstallState.VERIFYING,"sha256");emit(observer,InstallState.VERIFYING,0,0,"Verifying SHA-256");verifier.verify(archive,plan.manifest.sha256);
+   // A completed download is an installation input, not disposable cache. Validate it
+   // once and reuse it when the rootfs is reinstalled; partial files still go through
+   // the downloader so its resume logic remains in control.
+   boolean verifiedCache=Files.isRegularFile(archive)
+    &&(plan.manifest.expectedBytes==0||Files.size(archive)==plan.manifest.expectedBytes)
+    &&verifier.digest(archive).equalsIgnoreCase(plan.manifest.sha256);
+   if(!verifiedCache){
+    emit(observer,InstallState.DOWNLOADING,0,plan.manifest.expectedBytes,"Downloading rootfs");
+    downloader.download(plan.manifest,archive,(n,t)->emit(observer,InstallState.DOWNLOADING,n,t,"Downloading rootfs"));
+   }
+   journal.write(InstallState.VERIFYING,"sha256");
+   emit(observer,InstallState.VERIFYING,verifiedCache?Files.size(archive):0,plan.manifest.expectedBytes,
+    verifiedCache?"Using verified cached ISO":"Verifying SHA-256");
+   if(!verifiedCache)verifier.verify(archive,plan.manifest.sha256);
    AtomicRootfsActivator.deleteTree(layout.staging);Files.createDirectories(layout.staging);journal.write(InstallState.EXTRACTING,"ISO9660/live/filesystem.squashfs");
    emit(observer,InstallState.EXTRACTING,0,0,"Reading live/filesystem.squashfs from Kali Live ISO");
    try(java.nio.channels.FileChannel channel=java.nio.channels.FileChannel.open(archive,StandardOpenOption.READ)){
@@ -44,6 +55,14 @@ public final class InstallCoordinator {
   * compressed size, so the compressed size alone is never a safe floor).
   */
  public InstallResult installSelectedIso(ByteSource iso,String expectedSha256,long expectedRootfsBytes,Consumer<InstallProgress> observer)throws IOException {
+  return installSelectedIso(iso,expectedSha256,expectedRootfsBytes,observer,null);
+ }
+ /** Internal fast path for an ISO whose digest was already checked by the caller. */
+ InstallResult installVerifiedSelectedIso(ByteSource iso,String expectedSha256,String verifiedSha256,long expectedRootfsBytes,Consumer<InstallProgress> observer)throws IOException {
+  if(verifiedSha256==null)throw new IOException("Verified ISO digest is missing");
+  return installSelectedIso(iso,expectedSha256,expectedRootfsBytes,observer,verifiedSha256);
+ }
+ private InstallResult installSelectedIso(ByteSource iso,String expectedSha256,long expectedRootfsBytes,Consumer<InstallProgress> observer,String verifiedSha256)throws IOException {
   if(expectedSha256==null||!expectedSha256.matches("(?i)[0-9a-f]{64}"))throw new IOException("Official SHA-256 is missing or invalid");
   if(expectedRootfsBytes<0)throw new IOException("Invalid expected rootfs size");
   layout.create();
@@ -52,8 +71,9 @@ public final class InstallCoordinator {
    if(hostArchitecture!=Architecture.ARM64)throw new IOException("Kali Live ARM64 requires an ARM64 Android device");
    if(iso.size()<2048L*32)throw new IOException("Selected file is too small to be a Kali Live ISO");
    journal.write(InstallState.VERIFYING,"official Kali Live ARM64 ISO SHA-256");
-   emit(observer,InstallState.VERIFYING,0,iso.size(),"Verifying official SHA-256");
-   String actual=digest(iso,observer);
+   emit(observer,InstallState.VERIFYING,verifiedSha256==null?0:iso.size(),iso.size(),verifiedSha256==null?"Verifying official SHA-256":"Using SHA-256 verified cached ISO");
+   String actual=verifiedSha256;
+   if(actual==null)actual=digest(iso,observer);
    if(!actual.equalsIgnoreCase(expectedSha256))throw new IOException("SHA-256 mismatch. Expected official Kali value "+expectedSha256+"; received "+actual);
    checkCancelled();
    ByteSource squashfs=new Iso9660Reader(iso).open("live/filesystem.squashfs");

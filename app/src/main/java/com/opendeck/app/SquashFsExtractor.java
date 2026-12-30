@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermission;
@@ -19,6 +18,14 @@ import java.util.*;
 public final class SquashFsExtractor {
     private static final int METADATA = 8192;
     private static final int MAX_DEPTH = 128;
+    /* Metadata blocks are small, but inode lookup can revisit the same block often. */
+    private static final int METADATA_CACHE_BLOCKS = 128;
+    /* Fragments are shared by many small files. Bound both entries and bytes so an
+     * extraction does not retain a sizeable part of the rootfs in memory. */
+    private static final int FRAGMENT_CACHE_BLOCKS = 32;
+    private static final int FRAGMENT_CACHE_BYTES = 8 * 1024 * 1024;
+    private static final long PROGRESS_INTERVAL_BYTES = 64L * 1024 * 1024;
+    private static final long PROGRESS_INTERVAL_NANOS = 250_000_000L;
 
     private final long maxBytes;
     private final int maxEntries;
@@ -32,6 +39,13 @@ public final class SquashFsExtractor {
     private java.util.function.LongConsumer progressObserver;
     private final Map<Long, Path> files = new HashMap<>();
     private final Set<Long> directories = new HashSet<>();
+    private final Map<Long, MetadataBlock> metadataCache =
+            new LinkedHashMap<>(16, 0.75f, true);
+    private final Map<Long, byte[]> fragmentCache =
+            new LinkedHashMap<>(16, 0.75f, true);
+    private int fragmentCacheBytes;
+    private long lastProgressBytes = -1;
+    private long lastProgressNanos;
 
     public SquashFsExtractor(long maxBytes, int maxEntries) {
         if (maxBytes <= 0 || maxEntries <= 0) throw new IllegalArgumentException();
@@ -51,33 +65,56 @@ public final class SquashFsExtractor {
         entries = 0;
         files.clear();
         directories.clear();
-        ByteBuffer s = source.read(0, 96);
-        if (s.getInt(0) != 0x73717368 || s.getShort(28) != 4) throw new IOException("Not a SquashFS 4 filesystem");
-        blockSize = s.getInt(12);
-        if (blockSize < 4096 || blockSize > 1 << 20 || Integer.bitCount(blockSize) != 1) {
-            throw new IOException("Invalid SquashFS block size");
-        }
-        fragmentCount = s.getInt(16) & 0xffffffffL;
-        codec = BlockCodec.forId(s.getShort(20));
-        inodeTable = s.getLong(64);
-        directoryTable = s.getLong(72);
-        fragmentTable = s.getLong(80);
+        metadataCache.clear();
+        fragmentCache.clear();
+        fragmentCacheBytes = 0;
+        lastProgressBytes = -1;
+        lastProgressNanos = 0;
+        try {
+            ByteBuffer s = source.read(0, 96);
+            if (s.getInt(0) != 0x73717368 || s.getShort(28) != 4) throw new IOException("Not a SquashFS 4 filesystem");
+            blockSize = s.getInt(12);
+            if (blockSize < 4096 || blockSize > 1 << 20 || Integer.bitCount(blockSize) != 1) {
+                throw new IOException("Invalid SquashFS block size");
+            }
+            fragmentCount = s.getInt(16) & 0xffffffffL;
+            codec = BlockCodec.forId(s.getShort(20));
+            inodeTable = s.getLong(64);
+            directoryTable = s.getLong(72);
+            fragmentTable = s.getLong(80);
 
-        Files.createDirectories(destination);
-        try (DirectoryStream<Path> existing = Files.newDirectoryStream(destination)) {
-            if (existing.iterator().hasNext()) throw new IOException("Destination is not empty");
+            Files.createDirectories(destination);
+            try (DirectoryStream<Path> existing = Files.newDirectoryStream(destination)) {
+                if (existing.iterator().hasNext()) throw new IOException("Destination is not empty");
+            }
+            Inode root = inode(s.getLong(32));
+            if (!root.isDirectory()) throw new IOException("SquashFS root is not a directory");
+            directories.add(root.number);
+            directory(root, destination, 0);
+            permissions(destination, root.mode | 0700);
+            emitProgress(true);
+        } finally {
+            // Do not retain image data after extraction, especially on memory-constrained phones.
+            metadataCache.clear();
+            fragmentCache.clear();
+            fragmentCacheBytes = 0;
         }
-        Inode root = inode(s.getLong(32));
-        if (!root.isDirectory()) throw new IOException("SquashFS root is not a directory");
-        directories.add(root.number);
-        directory(root, destination, 0);
-        permissions(destination, root.mode | 0700);
+    }
+
+    private static final class MetadataBlock {
+        final byte[] data;
+        final int storedLength;
+        MetadataBlock(byte[] data, int storedLength) {
+            this.data = data;
+            this.storedLength = storedLength;
+        }
     }
 
     /** Sequential reader over consecutive metadata blocks. */
     private final class Metadata {
         private long next;
         private byte[] block = new byte[0];
+        private byte[] scratch = new byte[8];
         private int at;
 
         Metadata(long start, int offset) throws IOException {
@@ -88,32 +125,80 @@ public final class SquashFsExtractor {
         }
 
         private void load() throws IOException {
-            int header = source.read(next, 2).getShort(0) & 0xffff;
+            long blockStart = next;
+            MetadataBlock cached = metadataCache.get(blockStart);
+            if (cached != null) {
+                block = cached.data;
+                next = blockStart + 2 + cached.storedLength;
+                at = 0;
+                return;
+            }
+            int header = source.read(blockStart, 2).getShort(0) & 0xffff;
             int length = header & 0x7fff;
             if (length == 0 || length > METADATA) throw new IOException("Invalid metadata block");
-            byte[] data = source.read(next + 2, length).array();
+            byte[] data = source.read(blockStart + 2, length).array();
             block = (header & 0x8000) != 0 ? data : codec.decompress(data, METADATA);
             if (block.length == 0) throw new IOException("Empty metadata block");
-            next += 2 + length;
+            metadataCache.put(blockStart, new MetadataBlock(block, length));
+            trimMetadataCache();
+            next = blockStart + 2 + length;
             at = 0;
         }
 
-        ByteBuffer take(int length) throws IOException {
-            byte[] out = new byte[length];
+        private byte[] readBytes(int length) throws IOException {
+            if (length < 0) throw new IOException("Invalid metadata read");
+            if (scratch.length < length) scratch = new byte[length];
             int done = 0;
             while (done < length) {
                 if (at == block.length) load();
                 int n = Math.min(length - done, block.length - at);
-                System.arraycopy(block, at, out, done, n);
+                System.arraycopy(block, at, scratch, done, n);
                 at += n;
                 done += n;
             }
-            return ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
+            return scratch;
         }
 
-        int u16() throws IOException { return take(2).getShort() & 0xffff; }
-        long u32() throws IOException { return take(4).getInt() & 0xffffffffL; }
-        long u64() throws IOException { return take(8).getLong(); }
+        String string(int length) throws IOException {
+            byte[] bytes = readBytes(length);
+            return new String(bytes, 0, length, StandardCharsets.UTF_8);
+        }
+
+        void skip(int length) throws IOException {
+            int left = length;
+            while (left > 0) {
+                if (at == block.length) load();
+                int n = Math.min(left, block.length - at);
+                at += n;
+                left -= n;
+            }
+        }
+
+        int u16() throws IOException {
+            byte[] b = readBytes(2);
+            return (b[0] & 0xff) | ((b[1] & 0xff) << 8);
+        }
+
+        long u32() throws IOException {
+            byte[] b = readBytes(4);
+            return (b[0] & 0xffL) | ((b[1] & 0xffL) << 8)
+                    | ((b[2] & 0xffL) << 16) | ((b[3] & 0xffL) << 24);
+        }
+
+        long u64() throws IOException {
+            byte[] b = readBytes(8);
+            long value = 0;
+            for (int n = 0; n < 8; n++) value |= (b[n] & 0xffL) << (n * 8);
+            return value;
+        }
+    }
+
+    private void trimMetadataCache() {
+        while (metadataCache.size() > METADATA_CACHE_BLOCKS) {
+            Iterator<Long> iterator = metadataCache.keySet().iterator();
+            iterator.next();
+            iterator.remove();
+        }
     }
 
     private static final class Inode {
@@ -130,7 +215,7 @@ public final class SquashFsExtractor {
         Inode i = new Inode();
         i.type = m.u16();
         i.mode = m.u16();
-        m.take(8);
+        m.skip(8);
         i.number = m.u32();
         switch (i.type) {
             case 1:
@@ -169,7 +254,7 @@ public final class SquashFsExtractor {
                 m.u32();
                 long length = m.u32();
                 if (length == 0 || length > 4096) throw new IOException("Invalid symlink length");
-                i.target = new String(m.take((int) length).array(), StandardCharsets.UTF_8);
+                i.target = m.string((int) length);
                 break;
             default:
                 break;
@@ -203,7 +288,7 @@ public final class SquashFsExtractor {
                 m.u16();
                 int length = m.u16() + 1;
                 if (length > 256) throw new IOException("Invalid name length");
-                String name = new String(m.take(length).array(), StandardCharsets.UTF_8);
+                String name = m.string(length);
                 remaining -= 8 + length;
                 if (name.equals(".") || name.equals("..") || name.indexOf('/') >= 0 || name.indexOf('\0') >= 0) {
                     throw new IOException("Unsafe file name");
@@ -252,7 +337,23 @@ public final class SquashFsExtractor {
     private void count(long bytes) throws IOException {
         written += bytes;
         if (written > maxBytes) throw new IOException("Expanded rootfs exceeds size limit");
-        if (progressObserver != null) progressObserver.accept(written);
+        emitProgress(false);
+    }
+
+    private void emitProgress(boolean force) {
+        if (progressObserver == null) return;
+        long now = System.nanoTime();
+        if (!force && lastProgressBytes >= 0
+                && written - lastProgressBytes < PROGRESS_INTERVAL_BYTES
+                && now - lastProgressNanos < PROGRESS_INTERVAL_NANOS) {
+            return;
+        }
+        if (force && lastProgressBytes == written) return;
+        progressObserver.accept(written);
+        lastProgressBytes = written;
+        // Measure after the callback: a slow Android notification must not
+        // make every subsequent file look like an expired progress interval.
+        lastProgressNanos = System.nanoTime();
     }
 
     private void file(Inode i, Path out) throws IOException {
@@ -271,10 +372,7 @@ public final class SquashFsExtractor {
                 left -= expected;
             }
             if (left > 0) {
-                if (i.fragment >= fragmentCount) throw new IOException("Invalid fragment index");
-                long table = source.read(fragmentTable + (i.fragment / 512) * 8, 8).getLong(0);
-                ByteBuffer e = new Metadata(table, (int) (i.fragment % 512) * 16).take(16);
-                byte[] data = block(e.getLong(0), e.getInt(8));
+                byte[] data = fragmentBlock(i.fragment);
                 if (i.fragmentOffset + left > data.length) throw new IOException("Fragment is too short");
                 os.write(data, (int) i.fragmentOffset, (int) left);
             }
@@ -286,6 +384,29 @@ public final class SquashFsExtractor {
         if (stored > blockSize) throw new IOException("Invalid data block");
         byte[] data = source.read(position, stored).array();
         return (raw & 0x1000000) != 0 ? data : codec.decompress(data, blockSize);
+    }
+
+    private byte[] fragmentBlock(long fragment) throws IOException {
+        if (fragment < 0 || fragment >= fragmentCount) throw new IOException("Invalid fragment index");
+        byte[] cached = fragmentCache.get(fragment);
+        if (cached != null) return cached;
+        long table = source.read(fragmentTable + (fragment / 512) * 8, 8).getLong(0);
+        Metadata entry = new Metadata(table, (int) (fragment % 512) * 16);
+        long position = entry.u64();
+        int raw = (int) entry.u32();
+        entry.skip(4); // unused fragment-entry field; retain the original bounds check
+        byte[] data = block(position, raw);
+        fragmentCache.put(fragment, data);
+        fragmentCacheBytes += data.length;
+        while (!fragmentCache.isEmpty()
+                && (fragmentCache.size() > FRAGMENT_CACHE_BLOCKS
+                || fragmentCacheBytes > FRAGMENT_CACHE_BYTES)) {
+            Iterator<Map.Entry<Long, byte[]>> iterator = fragmentCache.entrySet().iterator();
+            Map.Entry<Long, byte[]> eldest = iterator.next();
+            fragmentCacheBytes -= eldest.getValue().length;
+            iterator.remove();
+        }
+        return data;
     }
 
     private static void permissions(Path path, int mode) throws IOException {

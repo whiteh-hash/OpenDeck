@@ -87,6 +87,39 @@ public class InstallCoordinatorE2ETest {
             AtomicRootfsActivator.deleteTree(temp);
         }
     }
+    @Test public void installReusesVerifiedDownloadedIsoWhenRootfsIsReinstalled() throws Exception {
+        Path temp = Files.createTempDirectory("opendeck-iso-reinstall");
+        try {
+            Path iso = makeLiveIso(temp);
+            RootfsLayout layout = new RootfsLayout(temp.resolve("app-data"));
+            String digest = sha256(iso);
+            RootfsManifest manifest = new RootfsManifest(
+                    URI.create("https://unit.test/kali-live-arm64.iso"), digest, Files.size(iso));
+            java.util.concurrent.atomic.AtomicInteger downloads = new java.util.concurrent.atomic.AtomicInteger();
+            ArtifactSource localSource = (ignored, destination, observer) -> {
+                downloads.incrementAndGet();
+                Files.createDirectories(destination.getParent());
+                Files.copy(iso, destination, StandardCopyOption.REPLACE_EXISTING);
+                if (observer != null) observer.onProgress(Files.size(iso), Files.size(iso));
+                return destination;
+            };
+            InstallCoordinator coordinator = new InstallCoordinator(layout, localSource, Architecture.ARM64);
+            InstallPlan plan = new InstallPlan(manifest);
+            coordinator.install(plan, null);
+            assertEquals("first installation must download once", 1, downloads.get());
+
+            // Simulate removing only the installed rootfs. The downloaded source stays.
+            AtomicRootfsActivator.deleteTree(layout.current);
+            AtomicRootfsActivator.deleteTree(layout.backup);
+            coordinator.install(plan, null);
+
+            assertEquals("reinstall must reuse the verified ISO", 1, downloads.get());
+            assertTrue(Files.isRegularFile(layout.downloads.resolve("kali-live-arm64.iso")));
+        } finally {
+            AtomicRootfsActivator.deleteTree(temp);
+        }
+    }
+
     @Test public void selectedIsoIsReadFromSeekableSourceWithoutCopyingItToDownloads() throws Exception {
         Path temp = Files.createTempDirectory("opendeck-selected-iso");
         try {
