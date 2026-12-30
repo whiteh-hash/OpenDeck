@@ -3,11 +3,13 @@ package com.opendeck.app;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import org.tukaani.xz.ArrayCache;
 import org.tukaani.xz.XZInputStream;
 
 final class XzBlockCodec implements BlockCodec {
+    private static final ArrayCache ARRAY_CACHE = ArrayCache.getDefaultCache();
     public byte[] decompress(byte[] input, int maxOutput) throws IOException {
-        try (InputStream in = new XZInputStream(new ByteArrayInputStream(input))) {
+        try (InputStream in = new XZInputStream(new ByteArrayInputStream(input), ARRAY_CACHE)) {
             byte[] out = new byte[maxOutput];
             int n = 0;
             while (n < maxOutput) {
