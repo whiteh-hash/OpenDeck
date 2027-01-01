@@ -32,6 +32,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: build-isodeck-xmb-${{ github.ref }}
@@ -82,6 +83,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Compile ISODECK-XMB inside this repository
+        id: compile
         run: |
           set +e
           # Reintentos: Maven Central responde 429 (Too Many Requests) de
@@ -102,11 +104,41 @@ jobs:
             [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
           done
           if [ "$code" -ne 0 ]; then
-            echo "::error::Compilación ISODECK-XMB falló con exit $code — extracto del error de Gradle:"
-            { grep -E "^e: |error:|FAILED|What went wrong|Could not|Failed to|Exception|BUILD FAILED" /tmp/isodeck-build.log | tail -n 25; \
-              echo "--- últimas 25 líneas ---"; tail -n 25 /tmp/isodeck-build.log; } \
-              | while IFS= read -r line; do echo "::error::$line"; done
+            echo "::error::Compilación ISODECK-XMB falló con exit $code — bloque completo What went wrong:"
+            python3 - <<'PY'
+          lines = open("/tmp/isodeck-build.log", errors="replace").read().splitlines()
+          start = next((i for i, l in enumerate(lines) if "What went wrong" in l), None)
+          block = lines[start:start+35] if start is not None else lines[-20:]
+          text = "\n".join(block)
+          text = text.replace("%", "%25").replace("::", ": :").replace("\n", "%0A")
+          print(f"::error::{text[:3800]}")
+          PY
             exit "$code"
+          fi
+
+      - name: Report build failure diagnostics to tracking issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## ISODECK-XMB in-repo build failure"
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (commit ${{ github.sha }})"
+            echo ""
+            echo '```text'
+            grep -A 40 "What went wrong" /tmp/isodeck-build.log | head -n 45 || true
+            echo "=== tail del log ==="
+            tail -n 40 /tmp/isodeck-build.log || true
+            echo '```'
+          } > /tmp/isodeck-failure-report.md
+          existing="$(gh issue list --state all --limit 100 --json number,title \
+            --jq '[.[] | select(.title == "ISODECK-XMB in-repo build: failure diagnostics")] | first | .number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file /tmp/isodeck-failure-report.md
+          else
+            gh issue create --title "ISODECK-XMB in-repo build: failure diagnostics" \
+              --body-file /tmp/isodeck-failure-report.md
           fi
 
       - name: Run upstream unit tests (informational, non-blocking)

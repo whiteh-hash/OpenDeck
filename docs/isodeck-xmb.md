@@ -145,6 +145,16 @@ en verde. La compilación está integrada aquí, pero hay que ver el run.
     como paso informativo no bloqueante, volcando el fallo completo del
     JUnit XML a annotations. Arreglarlo de raíz corresponde a upstream
     (versión/configuración de Robolectric en la copia fijada).
+  - Run [`53217064428`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53217064428)
+    (2027-01-01, push `705071d`): **failure** ya en el paso bloqueante de
+    compilación del APK, pero muy avanzada: en el último intento constan
+    como `UP-TO-DATE` `compileReleaseKotlin`, `processReleaseResources`,
+    `dexBuilderRelease` y `mergeDexRelease` — el código y los recursos
+    compilan y dexan; el fallo está en la fase final del empaquetado
+    (lintVital/package/sign). El extracto por annotations salió truncado,
+    así que el workflow ahora vuelca el bloque completo
+    `What went wrong` en una annotation multilínea y en el issue
+    «ISODECK-XMB in-repo build: failure diagnostics» de este repo.
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
