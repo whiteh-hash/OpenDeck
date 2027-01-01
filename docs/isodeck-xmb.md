@@ -122,6 +122,16 @@ en verde. La compilación está integrada aquí, pero hay que ver el run.
     canary), listado de paquetes 37 disponibles como warnings, y volcado
     del error de Gradle a annotations para poder corregirlo sin depender
     de descargar el log completo.
+  - Run [`53216045868`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53216045868)
+    (2027-01-01, push `2405414`): **failure**, ya con el error de Gradle
+    visible en annotations. Dos hallazgos: (1) el paquete
+    `platforms;android-37` **no existe** — en canary están
+    `platforms;android-37.0`/`37.1`/`37.2`, y el `compileSdk`
+    `release(37){minorApiLevel=0}` de la copia se satisface con
+    `android-37.0`; (2) Maven Central devolvió **429** descargando
+    `org.robolectric:nativeruntime-dist-compat:1.0.18`. Corrección: instalar
+    `platforms;android-37.0` y reintentar la compilación hasta 3 veces en
+    el workflow (la caché de Gradle conserva lo descargado).
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso

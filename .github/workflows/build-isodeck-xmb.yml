@@ -65,7 +65,10 @@ jobs:
           # Instalar paquete a paquete: si uno no existe en el canal estable,
           # el resto no debe bloquearse (el fallo en bloque fue el error
           # histórico de este run y del CI upstream).
-          for pkg in "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1"; do
+          # OJO: el paquete de plataforma NO es "platforms;android-37" (no
+          # existe); compileSdk release(37) minorApiLevel=0 de ISODECK-XMB
+          # se satisface con "platforms;android-37.0" (solo en canary).
+          for pkg in "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1"; do
             sdkmanager "$pkg" >/dev/null 2>&1 \
               || sdkmanager --channel=3 "$pkg" >/dev/null 2>&1 \
               || echo "::warning::sdkmanager no pudo instalar $pkg (ni en estable ni en canary)"
@@ -81,8 +84,19 @@ jobs:
       - name: Compile ISODECK-XMB inside this repository
         run: |
           set +e
-          ./scripts/build-isodeck-xmb.sh 2>&1 | tee /tmp/isodeck-build.log
-          code="${PIPESTATUS[0]}"
+          # Reintentos: Maven Central responde 429 (Too Many Requests) de
+          # forma transitoria desde IPs compartidas; la caché de Gradle
+          # conserva lo ya descargado entre intentos. Solo se rinde tras
+          # el último intento, y entonces se vuelca el error a annotations.
+          code=1
+          for attempt in 1 2 3; do
+            echo "Intento de compilación $attempt/3"
+            ./scripts/build-isodeck-xmb.sh 2>&1 | tee /tmp/isodeck-build.log
+            code="${PIPESTATUS[0]}"
+            [ "$code" -eq 0 ] && break
+            echo "::warning::La compilación falló (exit $code) en el intento $attempt/3"
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
           if [ "$code" -ne 0 ]; then
             echo "::error::Compilación ISODECK-XMB falló con exit $code — extracto del error de Gradle:"
             { grep -E "^e: |error:|FAILED|What went wrong|Could not|Failed to|Exception|BUILD FAILED" /tmp/isodeck-build.log | tail -n 25; \
