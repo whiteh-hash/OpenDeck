@@ -1,6 +1,9 @@
 # ISODECK-XMB vigilado desde OpenDeck
 
-Estado: **copia fijada y vigilada — compilación NO verificada** (ver abajo).
+Estado: **copia fijada y vigilada, con compilación dentro de este
+repositorio** (workflow + script propios). El resultado de la primera
+compilación en CI queda registrado abajo; no se marca como verificada
+hasta que un run de OpenDeck termine en verde.
 
 ## Qué se copió
 
@@ -13,10 +16,13 @@ Estado: **copia fijada y vigilada — compilación NO verificada** (ver abajo).
 | Último mensaje upstream al copiar | `Fix Android SDK setup without obsolete tools package` |
 | Descripción upstream | «ISODECK XMB» (`com.vertil.isodeck`, Android/Kotlin + C++/CMake) |
 
-El submódulo no forma parte del build de OpenDeck: no está incluido en
-`settings.gradle` y ningún job de OpenDeck compila código de ISODECK-XMB.
-Es una copia de referencia fijada a un commit exacto, para poder revisarla
-y actualizarla de forma deliberada.
+El submódulo no se mezcla con el APK de OpenDeck (no está incluido en el
+`settings.gradle` de OpenDeck; son dos builds Gradle separados), pero su
+**compilación sí ocurre dentro de este repositorio**: el workflow
+`.github/workflows/build-isodeck-xmb.yml` y el script
+`scripts/build-isodeck-xmb.sh` compilan la copia tal cual está fijada,
+con la misma ruta en local y en CI. Es una copia fijada a un commit
+exacto, para resolverla, vigilarla y compilarla de forma deliberada.
 
 ## Licencia: sin licencia detectada
 
@@ -25,6 +31,36 @@ Al copiarlo, GitHub no reportaba licencia para `whiteh-hash/ISODECK-XMB` y el
 se considera **todos los derechos reservados por defecto**: esta copia sirve
 para referencia y vigilancia, pero **no debe copiarse código de ISODECK-XMB
 a OpenDeck** sin permiso expreso del autor.
+
+## Compilación dentro de este repositorio
+
+La copia se compila desde OpenDeck, no solo en su repo de origen:
+
+```bash
+# En un checkout de OpenDeck con submodule inicializado.
+# Tests unitarios + APK Release de la copia fijada (ver requirements abajo):
+./scripts/build-isodeck-xmb.sh
+
+# APK Debug en vez de Release, o instalando el SDK 37 antes:
+./scripts/build-isodeck-xmb.sh --debug
+./scripts/build-isodeck-xmb.sh --install-sdk
+```
+
+- **Requisitos:** JDK 17 y Android SDK (`platforms;android-37`,
+  `build-tools;37.0.0`). Si faltan, el script sale con `BLOCKED` y código 1
+  en vez de fingir éxito.
+- **Firma:** sin keystore propio, el script genera una **firma efímera de
+  CI** en un directorio temporal (se borra al terminar). El APK sirve para
+  verificar que la copia compila; no es distribuible como identidad
+  estable. Con `KEYSTORE_PATH`/`STORE_PASSWORD`/`KEY_PASSWORD` definidos,
+  se usa esa firma.
+- **Nativo:** se compila con `enableNativeBuild=false` (sin el motor QEMU
+  embebido, igual que el fallback del workflow upstream), así que no
+  requiere NDK ni la compilación cruzada de QEMU.
+- **CI en este repo:** `.github/workflows/build-isodeck-xmb.yml` corre al
+  cambiar el pin (`external/ISODECK-XMB`), `.gitmodules` o la tubería de
+  compilación, en PRs que tocan eso, semanalmente y con dispatch manual.
+  Sube el APK como artefacto `ISODECK-XMB-inrepo-<sha>` (14 días).
 
 ## Cómo mantenerlo vigilado
 
@@ -65,10 +101,18 @@ git submodule update --init -- external/ISODECK-XMB
 ## Estado de compilación al copiar — NO verificado
 
 Siguiendo la convención de estados de `docs/development.md`:
-**`BLOCKED` / NO VERIFICADO**. No se afirma que ISODECK-XMB compile.
+**`BLOCKED` / NO VERIFICADO** hasta que el workflow de este repo termine
+en verde. La compilación está integrada aquí, pero hay que ver el run.
 
 - **Entorno local del sandbox:** no hay JDK ni Android SDK instalados
-  (`java: command not found`), por lo que no se ejecutó Gradle sobre la copia.
+  (`java: command not found`, sin `JAVA_HOME`), por lo que
+  `./scripts/build-isodeck-xmb.sh` sale con `BLOCKED` en este entorno y
+  Gradle no llega a ejecutarse.
+- **Compilación en CI dentro de OpenDeck:** la verifica el workflow
+  `build-isodeck-xmb.yml` de este repositorio (disparos en la sección
+  anterior). Su resultado —verde o rojo, con run y fecha— es la evidencia
+  que debe quedar en esta sección; un directorio o un workflow presente
+  no cuentan como compilación exitosa.
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
@@ -83,5 +127,6 @@ Siguiendo la convención de estados de `docs/development.md`:
   la firma con `apksigner`. Requiere JDK 17 y el Android SDK de esas
   versiones exactas.
 
-Cuando el CI upstream vuelva a verde, actualizar esta sección con la
-evidencia (run, fecha y artefacto) antes de marcar nada como implementado.
+Cuando el workflow de este repo (o el CI upstream) vuelva a verde,
+actualizar esta sección con la evidencia (run, fecha y artefacto) antes
+de marcar nada como implementado.

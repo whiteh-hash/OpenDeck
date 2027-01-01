@@ -22,7 +22,7 @@
 
 ## External watched repository: ISODECK-XMB
 
-A pinned copy of [whiteh-hash/ISODECK-XMB](https://github.com/whiteh-hash/ISODECK-XMB) lives at `external/ISODECK-XMB/` as a Git submodule on its `main` branch (pinned at `0171b48` when copied on 2027-01-01). It is reference material only — not part of the OpenDeck build and, having no detected licence, its code must not be copied into OpenDeck. `./scripts/watch-isodeck-xmb.sh` reports upstream drift, and a scheduled workflow opens a tracking issue when upstream moves. See [docs/isodeck-xmb.md](docs/isodeck-xmb.md).
+A pinned copy of [whiteh-hash/ISODECK-XMB](https://github.com/whiteh-hash/ISODECK-XMB) lives at `external/ISODECK-XMB/` as a Git submodule on its `main` branch (pinned at `0171b48` when copied on 2027-01-01) and is **compiled from inside this repository**: `./scripts/build-isodeck-xmb.sh` and the `build-isodeck-xmb.yml` workflow build that pinned copy as its own separate Gradle project (not merged into the OpenDeck APK). Having no detected licence, its code must not be copied into OpenDeck itself. `./scripts/watch-isodeck-xmb.sh` reports upstream drift, and a scheduled workflow opens a tracking issue when upstream moves. See [docs/isodeck-xmb.md](docs/isodeck-xmb.md).
 
 ## Repository status
 

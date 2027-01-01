@@ -1,0 +1,100 @@
+name: Build ISODECK-XMB (in-repo)
+
+# La compilación de la copia fijada de ISODECK-XMB (external/ISODECK-XMB)
+# ocurre DENTRO de este repositorio: este workflow y
+# scripts/build-isodeck-xmb.sh compilan la copia tal cual está fijada.
+# Es un build Gradle separado del de OpenDeck (no forma parte del APK de
+# OpenDeck). Ver docs/isodeck-xmb.md.
+#
+# Se dispara cuando cambia el pin del submódulo o la propia tubería de
+# compilación, al abrir PRs que tocan eso, semanalmente (para detectar
+# roturas del toolchain/pin) y manualmente con workflow_dispatch
+# (disponible una vez que el workflow esté en la rama por defecto).
+
+on:
+  push:
+    paths:
+      - "external/ISODECK-XMB"
+      - ".gitmodules"
+      - "scripts/build-isodeck-xmb.sh"
+      - "scripts/watch-isodeck-xmb.sh"
+      - ".github/workflows/build-isodeck-xmb.yml"
+  pull_request:
+    paths:
+      - "external/ISODECK-XMB"
+      - ".gitmodules"
+      - "scripts/build-isodeck-xmb.sh"
+      - "scripts/watch-isodeck-xmb.sh"
+      - ".github/workflows/build-isodeck-xmb.yml"
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-isodeck-xmb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-isodeck-xmb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout OpenDeck with the pinned ISODECK-XMB copy
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK (platform-tools)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android 37 packages (best effort)
+        continue-on-error: true
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1" || \
+            sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1" || \
+            echo "::warning::sdkmanager no instaló android-37; Gradle/AGP intentará aprovisionarlo."
+
+      - name: Cache Gradle (wrapper de la copia)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compile ISODECK-XMB inside this repository
+        run: ./scripts/build-isodeck-xmb.sh
+
+      - name: Verify APK signature (ephemeral CI key)
+        run: |
+          APK="$(ls external/ISODECK-XMB/app/build/outputs/apk/release/*.apk | head -n 1)"
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ISODECK-XMB compilado dentro de OpenDeck"
+            echo ""
+            echo "- Copia compilada: \`external/ISODECK-XMB\`"
+            echo "- Commit fijado: \`$(git -C external/ISODECK-XMB rev-parse HEAD 2>/dev/null || echo desconocido)\`"
+            echo "- Firma: EFÍMERA de CI (solo verifica la compilación; no distribuir como identidad estable)"
+            echo "- Trigger: \`${{ github.event_name }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ISODECK-XMB APK (ephemeral-signed, verification only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ISODECK-XMB-inrepo-${{ github.sha }}
+          path: external/ISODECK-XMB/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
