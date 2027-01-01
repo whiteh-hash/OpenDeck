@@ -58,19 +58,38 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install Android 37 packages (best effort)
+      - name: Install Android 37 packages (best effort, per package)
         continue-on-error: true
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1" || \
-            sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1" || \
-            echo "::warning::sdkmanager no instaló android-37; Gradle/AGP intentará aprovisionarlo."
+          # Instalar paquete a paquete: si uno no existe en el canal estable,
+          # el resto no debe bloquearse (el fallo en bloque fue el error
+          # histórico de este run y del CI upstream).
+          for pkg in "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1"; do
+            sdkmanager "$pkg" >/dev/null 2>&1 \
+              || sdkmanager --channel=3 "$pkg" >/dev/null 2>&1 \
+              || echo "::warning::sdkmanager no pudo instalar $pkg (ni en estable ni en canary)"
+          done
+          echo "::warning::Paquetes Android 37 disponibles en canary:"
+          sdkmanager --channel=3 --list 2>/dev/null \
+            | grep -E "platforms;android-37|build-tools;37\." | head -n 15 \
+            | while IFS= read -r line; do echo "::warning::$line"; done || true
 
       - name: Cache Gradle (wrapper de la copia)
         uses: gradle/actions/setup-gradle@v4
 
       - name: Compile ISODECK-XMB inside this repository
-        run: ./scripts/build-isodeck-xmb.sh
+        run: |
+          set +e
+          ./scripts/build-isodeck-xmb.sh 2>&1 | tee /tmp/isodeck-build.log
+          code="${PIPESTATUS[0]}"
+          if [ "$code" -ne 0 ]; then
+            echo "::error::Compilación ISODECK-XMB falló con exit $code — extracto del error de Gradle:"
+            { grep -E "^e: |error:|FAILED|What went wrong|Could not|Failed to|Exception|BUILD FAILED" /tmp/isodeck-build.log | tail -n 25; \
+              echo "--- últimas 25 líneas ---"; tail -n 25 /tmp/isodeck-build.log; } \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$code"
+          fi
 
       - name: Verify APK signature (ephemeral CI key)
         run: |

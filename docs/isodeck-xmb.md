@@ -113,6 +113,15 @@ en verde. La compilación está integrada aquí, pero hay que ver el run.
   anterior). Su resultado —verde o rojo, con run y fecha— es la evidencia
   que debe quedar en esta sección; un directorio o un workflow presente
   no cuentan como compilación exitosa.
+  - Run [`53215634409`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53215634409)
+    (2027-01-01, push `371ee8f`): **failure** en «Compile ISODECK-XMB inside
+    this repository». Las annotations de GitHub muestran la causa previa:
+    `sdkmanager no instaló android-37` — la instalación en bloque de
+    paquetes falló entera (mismo síntoma que en upstream). Corrección
+    aplicada en el workflow: instalación paquete a paquete (estable →
+    canary), listado de paquetes 37 disponibles como warnings, y volcado
+    del error de Gradle a annotations para poder corregirlo sin depender
+    de descargar el log completo.
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
