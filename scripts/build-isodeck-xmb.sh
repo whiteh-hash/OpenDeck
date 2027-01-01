@@ -13,6 +13,7 @@
 #   scripts/build-isodeck-xmb.sh                 # tests + APK Release (firma efímera de CI)
 #   scripts/build-isodeck-xmb.sh --debug         # tests + APK Debug
 #   scripts/build-isodeck-xmb.sh --skip-tests    # solo empaquetar el APK
+#   scripts/build-isodeck-xmb.sh --tests-only    # solo tests unitarios (sin APK ni firma)
 #   scripts/build-isodeck-xmb.sh --install-sdk   # instalar SDK 37 con sdkmanager antes de compilar
 #   scripts/build-isodeck-xmb.sh --help
 #
@@ -20,7 +21,7 @@
 #   - JDK 17 en JAVA_HOME o en el PATH (keytool incluido).
 #   - Android SDK localizable vía ANDROID_HOME, ANDROID_SDK_ROOT o
 #     sdk.dir en external/ISODECK-XMB/local.properties.
-#   - Paquetes platforms;android-37 y build-tools;37.0.0 (ver --install-sdk),
+#   - Paquetes platforms;android-37.0 y build-tools;37.0.0 (ver --install-sdk),
 #     que son los que ISODECK-XMB declara (compileSdk/targetSdk 37).
 #
 # Firma Release:
@@ -38,9 +39,10 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SUBMODULE_PATH="${ISODECK_XMB_PATH:-external/ISODECK-XMB}"
 BUILD_TYPE="release"
 DO_TESTS=1
+TESTS_ONLY=0
 INSTALL_SDK=0
 
-usage() { sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 err() { printf '%s\n' "$*" >&2; }
 blocked() {
     err "BLOCKED: $*"
@@ -53,6 +55,7 @@ while [ $# -gt 0 ]; do
         --debug) BUILD_TYPE="debug" ;;
         --release) BUILD_TYPE="release" ;;
         --skip-tests) DO_TESTS=0 ;;
+        --tests-only) TESTS_ONLY=1 ;;
         --install-sdk) INSTALL_SDK=1 ;;
         -h|--help) usage; exit 0 ;;
         *) err "build-isodeck-xmb: argumento desconocido: $1"; usage >&2; exit 1 ;;
@@ -99,7 +102,8 @@ if [ "${INSTALL_SDK}" -eq 1 ]; then
     SDKMANAGER="${SDKMANAGER:-$(command -v sdkmanager)}"
     yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
     err "Instalando paquetes del SDK declarados por ISODECK-XMB (android-37)..."
-    "${SDKMANAGER}" "platform-tools" "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1"
+    "${SDKMANAGER}" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1" \
+        || "${SDKMANAGER}" --channel=3 "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1"
 fi
 
 # --- Firma (solo Release) ---------------------------------------------------------
@@ -111,7 +115,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ "${BUILD_TYPE}" = "release" ]; then
+if [ "${TESTS_ONLY}" -eq 1 ]; then
+    : # Los tests unitarios no empaquetan ni firman APK: no se necesita keystore.
+elif [ "${BUILD_TYPE}" = "release" ]; then
     if [ -n "${KEYSTORE_PATH:-}" ]; then
         [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ] \
             || blocked "KEYSTORE_PATH está definido pero faltan STORE_PASSWORD y/o KEY_PASSWORD."
@@ -149,7 +155,13 @@ fi
 # --- Compilación dentro de este repositorio ---------------------------------------
 cd "${SUBMODULE_PATH}"
 chmod +x gradlew || true
-echo "== Compilando ISODECK-XMB (${PINNED_SHA}) dentro de OpenDeck: tipo=${BUILD_TYPE}, tests=${DO_TESTS} =="
+echo "== Compilando ISODECK-XMB (${PINNED_SHA}) dentro de OpenDeck: tipo=${BUILD_TYPE}, tests=${DO_TESTS}, tests_only=${TESTS_ONLY} =="
+
+if [ "${TESTS_ONLY}" -eq 1 ]; then
+    ./gradlew :app:testDebugUnitTest --no-daemon
+    echo "OK: tests unitarios de ISODECK-XMB ejecutados (commit ${PINNED_SHA})."
+    exit 0
+fi
 
 if [ "${DO_TESTS}" -eq 1 ]; then
     ./gradlew :app:testDebugUnitTest --no-daemon

@@ -132,6 +132,19 @@ en verde. La compilación está integrada aquí, pero hay que ver el run.
     `org.robolectric:nativeruntime-dist-compat:1.0.18`. Corrección: instalar
     `platforms;android-37.0` y reintentar la compilación hasta 3 veces en
     el workflow (la caché de Gradle conserva lo descargado).
+  - Run [`53216296915`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53216296915)
+    (2027-01-01, push `3ed6380`): **failure**, pero más avanzada — sin 429 y
+    con `android-37.0` instalado, el código de la copia **sí compiló**
+    (`compileDebugUnitTestKotlin` OK); lo que falló fue el runtime del test
+    Robolectric upstream: `ExampleRobolectricTest > classMethod FAILED` con
+    `java.lang.UnsupportedOperationException at DefaultSdkProvider.java:170`
+    en `:app:testDebugUnitTest`. Es un problema de compatibilidad del test
+    fijado (Robolectric frente a SDK 37), no de la compilación del APK.
+    Corrección en el workflow: el paso bloqueante compila el APK
+    (`--skip-tests`, con reintentos) y los tests upstream corren después
+    como paso informativo no bloqueante, volcando el fallo completo del
+    JUnit XML a annotations. Arreglarlo de raíz corresponde a upstream
+    (versión/configuración de Robolectric en la copia fijada).
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
