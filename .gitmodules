@@ -1,0 +1,4 @@
+[submodule "external/ISODECK-XMB"]
+	path = external/ISODECK-XMB
+	url = https://github.com/whiteh-hash/ISODECK-XMB.git
+	branch = main

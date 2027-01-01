@@ -1,0 +1,95 @@
+name: Watch ISODECK-XMB upstream
+
+# Mantiene vigilada la copia fijada de whiteh-hash/ISODECK-XMB
+# (external/ISODECK-XMB, ver docs/isodeck-xmb.md).
+# No actualiza el submódulo automáticamente: si upstream avanza, abre o
+# comenta un único issue de seguimiento para revisión humana.
+# Los workflows programados solo corren desde la rama por defecto.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch-isodeck-xmb:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout OpenDeck with the ISODECK-XMB copy
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Compare pinned copy with upstream main
+        id: check
+        run: |
+          set +e
+          ./scripts/watch-isodeck-xmb.sh --json | tee /tmp/isodeck-watch.json
+          code="${PIPESTATUS[0]}"
+          echo "update_available=false" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 3 ]; then
+            echo "update_available=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" -ne 0 ]; then
+            echo "::error::watch-isodeck-xmb.sh failed with exit code $code"
+            exit "$code"
+          fi
+          {
+            echo "### ISODECK-XMB upstream watch"
+            echo ""
+            echo '```json'
+            cat /tmp/isodeck-watch.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report latest upstream CI run (informational)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --repo whiteh-hash/ISODECK-XMB --limit 1 --json \
+            conclusion,headSha,workflowName,url \
+            --jq '.[] | "Upstream CI: \(.conclusion) — \(.workflowName) @ \(.headSha[0:7]) (\(.url))"'
+
+      - name: Open or update tracking issue if upstream moved
+        if: steps.check.outputs.update_available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned="$(jq -r .pinned_sha /tmp/isodeck-watch.json)"
+          upstream="$(jq -r .upstream_sha /tmp/isodeck-watch.json)"
+          {
+            echo "La copia fijada de **whiteh-hash/ISODECK-XMB** en \`external/ISODECK-XMB\` está atrasada respecto a upstream \`main\`."
+            echo ""
+            echo "- Fijado en OpenDeck: \`${pinned}\`"
+            echo "- HEAD actual en upstream: \`${upstream}\`"
+            echo "- Comparado: $(jq -r .checked_at /tmp/isodeck-watch.json)"
+            echo ""
+            echo "Commits nuevos en upstream:"
+            echo ""
+            jq -r '.new_commits[]? | "- \(.sha[0:7]) \(.subject)"' /tmp/isodeck-watch.json
+            echo ""
+            echo "Para revisar y fijar la copia nueva, ver \`docs/isodeck-xmb.md\`:"
+            echo ""
+            echo '```bash'
+            echo "./scripts/watch-isodeck-xmb.sh --update"
+            echo "git add external/ISODECK-XMB"
+            echo "git commit -m 'chore(external): bump ISODECK-XMB to ${upstream:0:7}'"
+            echo '```'
+            echo ""
+            echo "<!-- isodeck-xmb-watch -->"
+          } > /tmp/isodeck-issue-body.md
+
+          existing="$(gh issue list --state open --limit 100 \
+            --json number,title \
+            --jq '[.[] | select(.title | contains("ISODECK-XMB: upstream update available"))] | first | .number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file /tmp/isodeck-issue-body.md
+          else
+            gh issue create \
+              --title "ISODECK-XMB: upstream update available (${upstream:0:7})" \
+              --body-file /tmp/isodeck-issue-body.md
+          fi
