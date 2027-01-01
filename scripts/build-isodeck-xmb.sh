@@ -110,8 +110,12 @@ fi
 TMP_DIR=""
 CREATED_DEBUG_KEYSTORE=0
 cleanup() {
-    [ -n "${TMP_DIR}" ] && rm -rf "${TMP_DIR}"
-    [ "${CREATED_DEBUG_KEYSTORE}" -eq 1 ] && rm -f "${SUBMODULE_PATH}/debug.keystore"
+    # OJO: con `set -e`, el último test falso del trap convertía un build
+    # EXITOSO en exit 1 (visto en el run 53217910780: BUILD SUCCESSFUL pero
+    # paso en failure). La limpieza nunca debe cambiar el código de salida.
+    [ -n "${TMP_DIR}" ] && rm -rf "${TMP_DIR}" || true
+    [ "${CREATED_DEBUG_KEYSTORE}" -eq 1 ] && rm -f "${SUBMODULE_PATH}/debug.keystore" || true
+    return 0
 }
 trap cleanup EXIT
 

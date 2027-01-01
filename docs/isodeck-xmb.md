@@ -155,6 +155,14 @@ en verde. La compilación está integrada aquí, pero hay que ver el run.
     así que el workflow ahora vuelca el bloque completo
     `What went wrong` en una annotation multilínea y en el issue
     «ISODECK-XMB in-repo build: failure diagnostics» de este repo.
+  - Run [`53217910780`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53217910780)
+    (2027-01-01, push `920e897`): **failure del paso, éxito de Gradle** —
+    el issue de diagnóstico (`#4`) guarda el log con
+    `BUILD SUCCESSFUL`, `lintVitalRelease`/`packageRelease`/`assembleRelease`
+    ejecutados y `OK: APK compilado`. La causa era un bug de
+    `scripts/build-isodeck-xmb.sh` de este repo: con `set -e`, el trap
+    `cleanup` terminaba con estado 1 (test falso) y el script salía con 1
+    pese al éxito. Corregido protegiendo la limpieza (`|| true` + `return 0`).
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
