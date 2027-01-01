@@ -1,9 +1,10 @@
 # ISODECK-XMB vigilado desde OpenDeck
 
-Estado: **copia fijada y vigilada, con compilación dentro de este
-repositorio** (workflow + script propios). El resultado de la primera
-compilación en CI queda registrado abajo; no se marca como verificada
-hasta que un run de OpenDeck termine en verde.
+Estado: **copia fijada y vigilada, compilación VERIFICADA dentro de este
+repositorio** (run verde en GitHub Actions, ver «Estado de compilación»).
+Los tests unitarios upstream aún tenían un fallo de runtime Robolectric
+por JDK, corregido en el workflow con JDK 21 y pendiente de confirmación
+en el siguiente run.
 
 ## Qué se copió
 
@@ -46,7 +47,8 @@ La copia se compila desde OpenDeck, no solo en su repo de origen:
 ./scripts/build-isodeck-xmb.sh --install-sdk
 ```
 
-- **Requisitos:** JDK 17 y Android SDK (`platforms;android-37`,
+- **Requisitos:** JDK 21 (compila con 17+, pero los tests Robolectric
+  SDK 36 de la copia exigen 21) y Android SDK (`platforms;android-37.0`,
   `build-tools;37.0.0`). Si faltan, el script sale con `BLOCKED` y código 1
   en vez de fingir éxito.
 - **Firma:** sin keystore propio, el script genera una **firma efímera de
@@ -98,11 +100,13 @@ Inicializar o clonar la copia en un checkout nuevo:
 git submodule update --init -- external/ISODECK-XMB
 ```
 
-## Estado de compilación al copiar — NO verificado
+## Estado de compilación — verificada en CI dentro de este repo
 
-Siguiendo la convención de estados de `docs/development.md`:
-**`BLOCKED` / NO VERIFICADO** hasta que el workflow de este repo termine
-en verde. La compilación está integrada aquí, pero hay que ver el run.
+Siguiendo la convención de estados de `docs/development.md`: compilación
+del APK **`IMPLEMENTED` con evidencia de CI** (run verde enlazado abajo,
+con artefacto). Los tests unitarios upstream quedan pendientes de
+confirmar en verde con JDK 21 (causa raíz ya identificada y corregida en
+el workflow). Cronología de runs y correcciones:
 
 - **Entorno local del sandbox:** no hay JDK ni Android SDK instalados
   (`java: command not found`, sin `JAVA_HOME`), por lo que
@@ -163,6 +167,16 @@ en verde. La compilación está integrada aquí, pero hay que ver el run.
     `scripts/build-isodeck-xmb.sh` de este repo: con `set -e`, el trap
     `cleanup` terminaba con estado 1 (test falso) y el script salía con 1
     pese al éxito. Corregido protegiendo la limpieza (`|| true` + `return 0`).
+  - Run [`53218725378`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53218725378)
+    (2027-01-01, push `74263da`): **SUCCESS** — `Compile ISODECK-XMB inside
+    this repository`, verificación de firma con `apksigner` y subida del
+    artefacto `ISODECK-XMB-inrepo-74263da…` (16 639 406 bytes) en verde.
+    **La copia fijada compila y firma dentro de OpenDeck.** El paso de
+    tests (informativo en ese run) volcaba la causa raíz completa del
+    fallo Robolectric: `Android SDK 36 requires Java 21 (have Java 17)`
+    en `DefaultSdkProvider.verifySupportedSdk` — la copia pinea
+    Robolectric a SDK 36 y ese sandbox exige JDK 21. Corrección aplicada
+    en el workflow: JDK 21 y tests de nuevo como gate bloqueante.
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso

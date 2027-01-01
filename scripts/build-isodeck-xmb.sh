@@ -18,7 +18,9 @@
 #   scripts/build-isodeck-xmb.sh --help
 #
 # Requisitos (si faltan, sale con código 1 y un mensaje BLOCKED, nunca finge éxito):
-#   - JDK 17 en JAVA_HOME o en el PATH (keytool incluido).
+#   - JDK 17+ en JAVA_HOME o en el PATH (keytool incluido). Para los tests
+#     Robolectric (SDK 36) de la copia se necesita JDK 21: su sandbox lo
+#     exige ("Android SDK 36 requires Java 21").
 #   - Android SDK localizable vía ANDROID_HOME, ANDROID_SDK_ROOT o
 #     sdk.dir en external/ISODECK-XMB/local.properties.
 #   - Paquetes platforms;android-37.0 y build-tools;37.0.0 (ver --install-sdk),
@@ -42,7 +44,7 @@ DO_TESTS=1
 TESTS_ONLY=0
 INSTALL_SDK=0
 
-usage() { sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 err() { printf '%s\n' "$*" >&2; }
 blocked() {
     err "BLOCKED: $*"
@@ -81,7 +83,7 @@ if [ -n "${JAVA_HOME:-}" ] && [ -x "${JAVA_HOME}/bin/java" ]; then
 elif command -v java >/dev/null 2>&1; then
     JAVA_BIN="$(command -v java)"
 fi
-[ -n "${JAVA_BIN}" ] || blocked "no se encontró Java (JAVA_HOME vacío y 'java' fuera del PATH). Se requiere JDK 17."
+[ -n "${JAVA_BIN}" ] || blocked "no se encontró Java (JAVA_HOME vacío y 'java' fuera del PATH). Se requiere JDK 17+ (21 para los tests Robolectric)."
 command -v keytool >/dev/null 2>&1 || [ -x "${JAVA_HOME:-/nonexistent}/bin/keytool" ] \
     || blocked "no se encontró keytool junto al JDK."
 echo "Java: $("${JAVA_BIN}" -version 2>&1 | head -n 1)"
