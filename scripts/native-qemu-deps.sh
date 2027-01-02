@@ -30,7 +30,7 @@ export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib/aarch64-linux-gnu/pkgc
 # exacto (multiplicar por 0.5/2.0 es exacto en binario). Llega a los
 # links vía el libm.a GROUP de LIBRARY_PATH (abajo) y al binario final
 # de QEMU vía el parche 0003 sobre build_qemu_arm64.sh.
-echo "==> [deps 0/3] shim frexpl/ldexpl para bionic"
+echo "==> [deps 0/3] shim frexpl/ldexpl + shm_open/memfd_create para bionic"
 cat > "$WORK/frexpl_shim.h" <<'EOF'
 #ifndef FREXPL_SHIM_H
 #define FREXPL_SHIM_H
@@ -46,6 +46,12 @@ long double ldexpl(long double x, int exp);
 EOF
 cat > "$WORK/frexpl_shim.c" <<'EOF'
 #include <math.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <unistd.h>
 long double frexpl(long double x, int *exp) {
     if (exp) *exp = 0;
     if (x == 0.0L || !isfinite(x)) return x;
@@ -62,6 +68,49 @@ long double ldexpl(long double x, int exp) {
     while (exp > 0) { m *= 2.0L; exp--; }
     while (exp < 0) { m *= 0.5L; exp++; }
     return m;
+}
+
+/* shm_open/shm_unlink/memfd_create: bionic no los declara ni los
+ * exporta en API 29 (0 hits en platform_bionic) y QEMU 9.2 compila
+ * backends/hostmem-shm.c incondicionalmente (y su sonda CONFIG_MEMFD
+ * puede dar "true" enlazando contra símbolos inexistentes vía
+ * --allow-shlib-undefined). Implementación mínima vía syscall
+ * SYS_memfd_create: los objetos son anónimos, shm_unlink no hace
+ * nada. En la práctica el arranque no usa memory-backend-shm;
+ * basta con que compile y enlace. */
+int memfd_create(const char *name, unsigned int flags) {
+#ifdef SYS_memfd_create
+    return (int)syscall(SYS_memfd_create, name, flags);
+#else
+    (void)name; (void)flags;
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+
+int shm_open(const char *name, int oflag, ...) {
+    if (oflag & O_CREAT) {
+        va_list ap;
+        va_start(ap, oflag);
+        (void)va_arg(ap, mode_t);
+        va_end(ap);
+    }
+    char buf[200];
+    const char *src = name ? name : "shm";
+    unsigned long i = 0;
+    /* memfd_create rechaza nombres con '/' y demasiado largos. */
+    while (src[i] && i < sizeof(buf) - 1) {
+        buf[i] = (src[i] == '/') ? '_' : src[i];
+        i++;
+    }
+    buf[i] = '\0';
+    unsigned int flags = (oflag & O_CLOEXEC) ? 1u /* MFD_CLOEXEC */ : 0u;
+    return memfd_create(buf[0] ? buf : "shm", flags);
+}
+
+int shm_unlink(const char *name) {
+    (void)name; /* objetos memfd anónimos: nada que desmontar */
+    return 0;
 }
 EOF
 mkdir -p "$PREFIX/lib"
@@ -89,6 +138,29 @@ long double ldexpl(long double, int);
 #endif
 EOF
   echo "declaraciones frexpl/ldexpl añadidas a math.h del sysroot"
+fi
+
+# Declaraciones shm_open/shm_unlink/memfd_create en el sys/mman.h del
+# sysroot (mismo motivo que math.h: en API 29 no están declarados y
+# clang 19 convierte el implicit-declaration en error). Los símbolos
+# los aporta el shim (arriba), enlazado en QEMU vía el parche 0003.
+MMAN_H="$SYSROOT/usr/include/sys/mman.h"
+if [ -f "$MMAN_H" ] && ! grep -q "OpenDeck shm/memfd shim decl" "$MMAN_H" 2>/dev/null; then
+  cat >> "$MMAN_H" <<'EOMMAN' || echo "AVISO: no pude añadir declaraciones a $MMAN_H" >&2
+
+/* OpenDeck shm/memfd shim decl: no existen en bionic API 29; los
+ * implementa libfrexplshim.a (ver scripts/native-qemu-deps.sh). */
+#ifdef __cplusplus
+extern "C" {
+#endif
+int shm_open(const char*, int, ...);
+int shm_unlink(const char*);
+int memfd_create(const char*, unsigned int);
+#ifdef __cplusplus
+}
+#endif
+EOMMAN
+  echo "declaraciones shm_open/shm_unlink/memfd_create añadidas a sys/mman.h del sysroot"
 fi
 
 # -lm interceptado en dos capas con linker scripts GROUP:
