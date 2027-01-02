@@ -207,6 +207,7 @@ pkg-config = 'pkg-config'
 
 [properties]
 needs_exe_wrapper = true
+pkg_config_libdir = ['$PREFIX/lib/pkgconfig', '$PREFIX/lib/aarch64-linux-gnu/pkgconfig']
 
 [host_machine]
 system = 'android'
