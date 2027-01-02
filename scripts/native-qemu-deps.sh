@@ -277,6 +277,26 @@ if [ ! -f "$PREFIX/lib/pkgconfig/pixman-1.pc" ]; then
   ninja -C "$WORK/build-pixman" install
 fi
 
+echo "==> [deps 2b/3] pcre2 10.44 (target Android)"
+# Sin esto, meson encuentra el pcre2 del HOST por pkg-config (rutas
+# mangled con el sysroot) y gregex.c no encuentra pcre2.h. Estático+PIC
+# en nuestro prefijo: pkg-config lo encuentra primero.
+if [ ! -f "$PREFIX/lib/pkgconfig/libpcre2-8.pc" ]; then
+  fetch_src pcre2-10.44 \
+    "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz" \
+    "https://sourceforge.net/projects/pcre/files/pcre2/10.44/pcre2-10.44.tar.gz"
+  mkdir -p "$WORK/build-pcre2"
+  (
+    cd "$WORK/build-pcre2"
+    "$WORK/pcre2-10.44/configure" --host=aarch64-linux-android --prefix="$PREFIX" \
+      --enable-static --disable-shared --disable-pcre2grep \
+      --disable-pcre2-16 --disable-pcre2-32 \
+      CC="$CLANG" CXX="$CLANGXX" CFLAGS="-O2 -fPIC -Wno-error=implicit-function-declaration"
+    make -j"$(nproc)"
+    make install
+  )
+fi
+
 echo "==> [deps 3/3] glib 2.80.4 (target Android)"
 if [ ! -f "$PREFIX/lib/pkgconfig/glib-2.0.pc" ]; then
   fetch_src glib-2.80.4 \
