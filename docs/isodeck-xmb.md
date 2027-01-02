@@ -238,6 +238,23 @@ correcciones:
   en CI y re-prueba en dispositivo. Nota: la ISO debe ser ARM64 para
   ejecutarse en este host (una ISO amd64 se lista e inspecciona, pero no
   puede arrancar en QEMU aarch64).
+- **Run verde con QEMU embebido (2027-01-02, run
+  [`53234621540`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53234621540),
+  commit `a9e0427`):** el job `build-native-qemu` cross-compiló
+  `libqemu-system-aarch64.so` (NDK r28, tras la cadena completa de fixes
+  de dependencias y los parches 0003/0004) y el job de la app superó el
+  gate «Verify APK signature and embedded QEMU content»: `apksigner
+  verify` OK y el APK contiene `lib/arm64-v8a/libqemu-system-aarch64.so`,
+  `lib/arm64-v8a/libisodeck_native.so` y `assets/firmware/QEMU_EFI.fd`
+  (artefacto `ISODECK-XMB-inrepo-a9e04278f49…`, 24,0 MB, expira
+  2027-01-16; motor suelto en `isodeck-native-arm64-engine`, 7,4 MB,
+  expira 2027-01-09). Es el primer verde **con motor dentro de la APK**:
+  los anteriores eran falsos positivos sin QEMU. **Falta la re-prueba en
+  dispositivo**: instalar el APK del artefacto, importar la ISO ARM64 y
+  arrancar (no debe aparecer «motor no embebido»; la pantalla de la VM
+  llega por VNC según el parche 0002). El comportamiento en runtime
+  (syscalls bajo el sandbox de la app, arranque real de QEMU in-process)
+  solo se puede confirmar en hardware.
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
