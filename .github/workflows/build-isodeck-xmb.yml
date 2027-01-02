@@ -155,12 +155,19 @@ jobs:
           ./scripts/native-qemu-deps.sh 2>&1 | tee /tmp/qemu-deps.log
           code="${PIPESTATUS[0]}"
           if [ "$code" -ne 0 ]; then
-            echo "::error::native-qemu-deps.sh falló con exit $code (contexto del primer ERROR y cola del log en la annotation siguiente)"
-            # Extracto del meson-log de glib (comandos/stderr de los checks
-            # fallidos, p. ej. el cc.links de frexpl) al final del log.
+            echo "::error::native-qemu-deps.sh falló con exit $code (annotations siguientes: preflight, cola real del log, extracto meson-log)"
+            python3 - <<'PY'
+          lines = [l for l in open("/tmp/qemu-deps.log", errors="replace").read().splitlines() if "preflight" in l or "Preflight" in l]
+          if lines:
+              text = "\n".join(lines).replace("%", "%25").replace("::", ": :").replace("\n", "%0A")
+              print(f"::error::{text[:1800]}")
+          PY
+            # Primero el log real (cola = error terminal de verdad); el
+            # extracto de meson-log va a un archivo aparte para no taparlo.
+            python3 scripts/ci-error-context.py /tmp/qemu-deps.log "deps-log exit $code"
             python3 - <<'PY'
           import glob
-          out = open("/tmp/qemu-deps.log", "a")
+          out = open("/tmp/meson-excerpt.log", "w")
           for f in sorted(glob.glob("external/ISODECK-XMB/.native-build/deps-src/build-*/meson-logs/meson-log.txt")):
               lines = open(f, errors="replace").read().splitlines()
               hits = [i for i, l in enumerate(lines) if "frexpl" in l or "Sanity testing" in l]
@@ -174,13 +181,7 @@ jobs:
                               shown.add(j)
           out.close()
           PY
-            python3 - <<'PY'
-          lines = [l for l in open("/tmp/qemu-deps.log", errors="replace").read().splitlines() if "preflight" in l or "Preflight" in l]
-          if lines:
-              text = "\n".join(lines).replace("%", "%25").replace("::", ": :").replace("\n", "%0A")
-              print(f"::error::{text[:1800]}")
-          PY
-            python3 scripts/ci-error-context.py /tmp/qemu-deps.log "native-qemu-deps.sh exit $code"
+            python3 scripts/ci-error-context.py /tmp/meson-excerpt.log "meson-log excerpt"
             exit "$code"
           fi
 
