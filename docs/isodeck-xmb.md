@@ -1,10 +1,8 @@
 # ISODECK-XMB vigilado desde OpenDeck
 
-Estado: **copia fijada y vigilada, compilación VERIFICADA dentro de este
-repositorio** (run verde en GitHub Actions, ver «Estado de compilación»).
-Los tests unitarios upstream aún tenían un fallo de runtime Robolectric
-por JDK, corregido en el workflow con JDK 21 y pendiente de confirmación
-en el siguiente run.
+Estado: **copia fijada y vigilada, compilación y tests VERIFICADOS dentro
+de este repositorio** (run verde completo en GitHub Actions, ver
+«Estado de compilación»).
 
 ## Qué se copió
 
@@ -103,10 +101,9 @@ git submodule update --init -- external/ISODECK-XMB
 ## Estado de compilación — verificada en CI dentro de este repo
 
 Siguiendo la convención de estados de `docs/development.md`: compilación
-del APK **`IMPLEMENTED` con evidencia de CI** (run verde enlazado abajo,
-con artefacto). Los tests unitarios upstream quedan pendientes de
-confirmar en verde con JDK 21 (causa raíz ya identificada y corregida en
-el workflow). Cronología de runs y correcciones:
+del APK y tests unitarios upstream **`IMPLEMENTED` con evidencia de CI**
+(run verde enlazado abajo, con artefacto). Cronología de runs y
+correcciones:
 
 - **Entorno local del sandbox:** no hay JDK ni Android SDK instalados
   (`java: command not found`, sin `JAVA_HOME`), por lo que
@@ -177,6 +174,20 @@ el workflow). Cronología de runs y correcciones:
     en `DefaultSdkProvider.verifySupportedSdk` — la copia pinea
     Robolectric a SDK 36 y ese sandbox exige JDK 21. Corrección aplicada
     en el workflow: JDK 21 y tests de nuevo como gate bloqueante.
+  - Run [`53219356068`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53219356068)
+    (2027-01-01, push `02e2788`, intento 2 tras `gh run rerun`): **SUCCESS
+    completo** — compilación del APK, tests unitarios upstream (incluido
+    `ExampleRobolectricTest` con su sandbox SDK 36 sobre JDK 21), verificación
+    de firma `apksigner` y artefacto
+    `ISODECK-XMB-inrepo-02e27880…` (16 639 412 bytes).
+    El intento 1 falló en resolución del plugin
+    `foojay-resolver-convention` desde el portal de Gradle (fallo
+    transitorio de red/caché al cambiar el JDK); el rerun lo resolvió sin
+    cambios. Los reintentos del paso de compilación del workflow cubren
+    esta clase de fallos transitorios (429 de Maven Central incluido).
+    **La copia fijada compila, pasa sus tests y firma dentro de OpenDeck.**
+    La firma es efímera de CI: el artefacto verifica la compilación, no
+    es una identidad distribuible.
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
