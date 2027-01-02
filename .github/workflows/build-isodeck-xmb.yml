@@ -88,7 +88,7 @@ jobs:
           # meson fijado en venv: el de apt (1.3.2) puede quedarse corto
           # para QEMU 9.2/glib 2.80; 1.5.2 es la combinación de la época.
           python3 -m venv /tmp/meson-venv
-          /tmp/meson-venv/bin/pip install -q "meson==1.5.2" ninja
+          /tmp/meson-venv/bin/pip install -q "meson==1.5.2" ninja packaging
           echo "/tmp/meson-venv/bin" >> "$GITHUB_PATH"
           /tmp/meson-venv/bin/meson --version
 
