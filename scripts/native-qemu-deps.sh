@@ -49,10 +49,15 @@ CROSS="$WORK/android-aarch64.cross"
 fetch_src() {
   local destdir="$1"; shift
   if [ -d "$WORK/$destdir" ]; then return 0; fi
-  local url
+  local url tarflags
   for url in "$@"; do
     echo "Descargando $destdir desde $url"
-    if curl -fsSL --retry 3 "$url" | tar -xf - -C "$WORK"; then
+    case "$url" in
+      *.tar.xz) tarflags="-xJf" ;;
+      *.tar.gz|*.tgz) tarflags="-xzf" ;;
+      *) tarflags="-xf" ;;
+    esac
+    if curl -fsSL --retry 3 "$url" | tar "$tarflags" - -C "$WORK"; then
       if [ -d "$WORK/$destdir" ]; then return 0; fi
     fi
     echo "AVISO: falló $url; pruebo la siguiente fuente" >&2
