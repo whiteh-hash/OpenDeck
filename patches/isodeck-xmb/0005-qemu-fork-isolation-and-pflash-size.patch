@@ -1,0 +1,287 @@
+diff --git a/app/src/main/cpp/native_vm_bridge.cpp b/app/src/main/cpp/native_vm_bridge.cpp
+index 9374f23..2e32320 100644
+--- a/app/src/main/cpp/native_vm_bridge.cpp
++++ b/app/src/main/cpp/native_vm_bridge.cpp
+@@ -2,6 +2,13 @@
+ #include <android/bitmap.h>
+ #include <android/log.h>
+ #include <dlfcn.h>
++#include <cerrno>
++#include <cstdio>
++#include <fcntl.h>
++#include <pthread.h>
++#include <signal.h>
++#include <sys/wait.h>
++#include <unistd.h>
+ 
+ #include <atomic>
+ #include <chrono>
+@@ -49,6 +56,8 @@ struct NativeEngineState {
+     std::atomic<int> fbHeight{544};
+     std::atomic<int> fps{0};
+     std::atomic<int64_t> uptimeMs{0};
++    std::atomic<pid_t> qemuPid{-1};
++    std::atomic<bool> stopRequested{false};
+ 
+     void* qemuHandle = nullptr;
+     QemuMainFn qemuMain = nullptr;
+@@ -108,6 +117,36 @@ bool loadBundledQemu() {
+ #endif
+ }
+ 
++// Vuelca la cola del stderr de QEMU a logcat (tag IsoDeckNative) para
++// diagnosticar arranques fallidos sin tener que leer el archivo privado
++// de la app.
++void logFileTail(const std::string& path) {
++    const int fd = open(path.c_str(), O_RDONLY);
++    if (fd < 0) return;
++    const off_t size = lseek(fd, 0, SEEK_END);
++    if (size <= 0) { close(fd); return; }
++    const off_t from = size > 16384 ? size - 16384 : 0;
++    (void)lseek(fd, from, SEEK_SET);
++    std::string buf;
++    buf.resize(static_cast<size_t>(size - from));
++    const ssize_t n = read(fd, buf.data(), buf.size());
++    close(fd);
++    if (n <= 0) return;
++    buf.resize(static_cast<size_t>(n));
++    size_t pos = 0;
++    if (from > 0) {  // saltar la primera línea parcial
++        const size_t nl = buf.find('\n');
++        if (nl != std::string::npos) pos = nl + 1;
++    }
++    while (pos < buf.size()) {
++        const size_t nl = buf.find('\n', pos);
++        const size_t end = (nl == std::string::npos) ? buf.size() : nl;
++        if (end > pos) LOGE("qemu-stderr: %s", buf.substr(pos, end - pos).c_str());
++        if (nl == std::string::npos) break;
++        pos = nl + 1;
++    }
++}
++
+ } // namespace
+ 
+ extern "C" {
+@@ -161,6 +200,7 @@ Java_com_example_runtime_NativeVmBridge_nativeStartVm(
+     gState.fbWidth.store(width);
+     gState.fbHeight.store(height);
+     gState.paused.store(false);
++    gState.stopRequested.store(false);
+     gState.running.store(true);
+ 
+     std::vector<std::string> args = {
+@@ -179,7 +219,12 @@ Java_com_example_runtime_NativeVmBridge_nativeStartVm(
+         // Disco raw: la app crea el archivo como imagen raw dispersa
+         // (sparse) de tamaño completo; no hay qemu-img para generar qcow2.
+         "-drive", "file=" + disk + ",if=virtio,format=raw,cache=writeback",
+-        "-cdrom", iso,
++        // OJO: -cdrom crea un ide-cd y la máquina virt NO tiene bus IDE
++        // (QEMU aborta el arranque con "No 'IDE' bus found"). La ISO va
++        // como scsi-cd colgando de un virtio-scsi.
++        "-drive", "file=" + iso + ",format=raw,if=none,id=cdrom0,readonly=on",
++        "-device", "virtio-scsi-pci,id=scsi0",
++        "-device", "scsi-cd,drive=cdrom0,bus=scsi0.0",
+         "-boot", "d",
+         "-serial", "file:" + logFile,
+         "-display", "none",
+@@ -200,18 +245,90 @@ Java_com_example_runtime_NativeVmBridge_nativeStartVm(
+ 
+     LOGI("Launching isolated container %s: %dx%d, %d MB RAM, %d vCPU, net=%s", cid.c_str(), width, height, ramMb, vcpuCount, net.c_str());
+ 
+-    gState.vmThread = std::thread([args]() mutable {
++    // El `main` de QEMU stock llama exit()/abort() ante cualquier error
++    // de arranque (opciones inválidas, tamaño pflash, TCG...). Llamarlo
++    // en este mismo proceso cerraba la app al instante ("me saca al
++    // arrancar"). Por eso el motor corre en un hijo fork: la app
++    // sobrevive, el stdout/stderr del hijo queda en un archivo y
++    // waitpid nos dice cómo terminó (código o señal) para mostrarlo.
++    const std::string stderrLog = logFile + "-stderr.log";
++    std::string workDir;
++    {
++        const size_t slash = logFile.rfind('/');
++        if (slash != std::string::npos) workDir = logFile.substr(0, slash);
++    }
++    gState.vmThread = std::thread([args, stderrLog, workDir]() mutable {
+         std::vector<char*> argv;
+-        argv.reserve(args.size());
++        argv.reserve(args.size() + 1);
+         for (auto& s : args) argv.push_back(s.data());
++        argv.push_back(nullptr);  // qemu_init (getopt_long) lo espera
++        {
++            std::string joined;
++            for (size_t i = 0; i + 1 < argv.size(); ++i) {
++                if (i) joined += ' ';
++                joined += argv[i];
++            }
++            LOGI("QEMU argv: %s", joined.c_str());
++        }
+         const auto start = std::chrono::steady_clock::now();
+-        int rc = gState.qemuMain(static_cast<int>(argv.size()), argv.data());
+-        const auto end = std::chrono::steady_clock::now();
+-        gState.uptimeMs.store(
+-            std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count()
+-        );
++        const pid_t pid = fork();
++        if (pid == 0) {
++            // Hijo: operaciones simples y vuelta a QEMU (sin volver a
++            // código gestionado ni tocar locks del bridge).
++            if (!workDir.empty()) (void)chdir(workDir.c_str());
++            sigset_t mask;
++            sigemptyset(&mask);
++            pthread_sigmask(SIG_UNBLOCK, &mask, nullptr);
++            const int fd = open(stderrLog.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
++            if (fd >= 0) {
++                dup2(fd, STDOUT_FILENO);
++                dup2(fd, STDERR_FILENO);
++                if (fd > STDERR_FILENO) close(fd);
++            }
++            const int rc = gState.qemuMain(static_cast<int>(argv.size()) - 1, argv.data());
++            fflush(nullptr);
++            _exit(rc);
++        }
++        if (pid < 0) {
++            // fork() no debería fallar; si pasa, comportamiento anterior.
++            LOGE("fork() falló: %s; QEMU correrá en-proceso", strerror(errno));
++            const int rc = gState.qemuMain(static_cast<int>(argv.size()) - 1, argv.data());
++            gState.uptimeMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
++                std::chrono::steady_clock::now() - start).count());
++            gState.running.store(false);
++            LOGE("QEMU en-proceso salió con código %d", rc);
++            return;
++        }
++        gState.qemuPid.store(pid);
++        LOGI("QEMU hijo pid=%d", static_cast<int>(pid));
++        if (gState.stopRequested.load()) kill(pid, SIGTERM);
++        signal(SIGCHLD, SIG_DFL);
++        int status = 0;
++        bool killSent = false;
++        int waitedMs = 0;
++        while (true) {
++            const pid_t r = waitpid(pid, &status, WNOHANG);
++            if (r == pid || (r == -1 && errno == ECHILD)) break;
++            if (gState.stopRequested.load() && !killSent && waitedMs >= 3000) {
++                LOGW("QEMU hijo no salió tras SIGTERM; se envía SIGKILL");
++                kill(pid, SIGKILL);
++                killSent = true;
++            }
++            std::this_thread::sleep_for(std::chrono::milliseconds(100));
++            waitedMs += 100;
++        }
++        gState.qemuPid.store(-1);
++        gState.uptimeMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
++            std::chrono::steady_clock::now() - start).count());
+         gState.running.store(false);
+-        LOGI("Isolated container thread exited with code %d", rc);
++        if (WIFEXITED(status)) {
++            LOGE("QEMU hijo salió con código %d", WEXITSTATUS(status));
++        } else if (WIFSIGNALED(status)) {
++            LOGE("QEMU hijo murió por señal %d", WTERMSIG(status));
++        } else {
++            LOGE("QEMU hijo terminó (status=%d)", status);
++        }
++        logFileTail(stderrLog);
+     });
+     gState.vmThread.detach();
+     return 0;
+@@ -223,8 +340,18 @@ Java_com_example_runtime_NativeVmBridge_nativeStopVm(JNIEnv*, jobject) {
+     if (!gState.running.load()) return;
+     if (gState.qemuStop) {
+         gState.qemuStop();
++        gState.running.store(false);
++    } else {
++        // QEMU stock en hijo fork: el hilo waiter apaga `running` al
++        // cosecharlo; aquí solo se pide la salida (SIGTERM, con escalado
++        // a SIGKILL en el waiter si no sale).
++        gState.stopRequested.store(true);
++        const pid_t pid = gState.qemuPid.load();
++        if (pid > 0) {
++            LOGI("Deteniendo QEMU hijo pid=%d (SIGTERM)", static_cast<int>(pid));
++            kill(pid, SIGTERM);
++        }
+     }
+-    gState.running.store(false);
+     gState.paused.store(false);
+ }
+ 
+diff --git a/app/src/main/java/com/example/ui/IsoDeckViewModel.kt b/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
+index f74ba6f..4944341 100644
+--- a/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
++++ b/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
+@@ -110,6 +110,10 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+     // FD abierto de la ISO SAF mientras la VM corre (QEMU, en este mismo
+     // proceso, la abre por /proc/self/fd/<n>). Se cierra al lanzar otra o al parar.
+     private var isoFileDescriptor: ParcelFileDescriptor? = null
++
++    // Tamaño exacto de cada unidad pflash de la máquina virt (64 MiB):
++    // QEMU aborta el arranque si el firmware/NVRAM no mide eso.
++    private val efiPflashSizeBytes = 64L * 1024 * 1024
+     private var currentElapsedSeconds: Long = 0L
+ 
+     init {
+@@ -504,15 +508,27 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+                 }
+             }
+         }
++        // pflash de virt exige 64 MiB exactos por unidad: un firmware
++        // split-code corto (4-8 MiB) se rellena con ceros (sparse) o
++        // QEMU aborta el arranque por tamaño de dispositivo.
++        if (dest.exists() && dest.length() < efiPflashSizeBytes) {
++            runCatching { RandomAccessFile(dest, "rw").use { it.setLength(efiPflashSizeBytes) } }
++        }
++        android.util.Log.i("IsoDeckFw", "firmware=${dest.absolutePath} bytes=${dest.length()}")
+         return dest.absolutePath
+     }
+ 
+     /** Crea la NVRAM (copia de la plantilla firmware) y el disco raw si faltan. */
+     private fun ensureBootDiskAndNvram(profile: IsoProfileEntity) {
+         val nvram = File(profile.nvramPath)
+-        if (!nvram.exists()) {
++        // Una NVRAM creada por una build anterior con el firmware sin
++        // rellenar mediría mal y QEMU abortaría: recrearla si no son 64 MiB.
++        if (!nvram.exists() || nvram.length() != efiPflashSizeBytes) {
+             nvram.parentFile?.mkdirs()
+-            runCatching { File(ensureEfiFirmware()).copyTo(nvram, overwrite = false) }
++            runCatching {
++                if (nvram.exists()) nvram.delete()
++                File(ensureEfiFirmware()).copyTo(nvram, overwrite = false)
++            }
+         }
+         val disk = File(profile.virtualDiskPath)
+         if (!disk.exists()) {
+@@ -542,6 +558,18 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+         return "/proc/self/fd/${fd.fd}"
+     }
+ 
++    /** Últimas líneas del stderr de QEMU (archivo `<logsPath>-stderr.log`). */
++    private fun readQemuStderrTail(profile: IsoProfileEntity): String {
++        val f = File(profile.logsPath + "-stderr.log")
++        if (!f.exists()) return "(sin registro de arranque de QEMU)"
++        return runCatching {
++            val bytes = f.readBytes()
++            val from = maxOf(0, bytes.size - 2048)
++            String(bytes, from, bytes.size - from, Charsets.UTF_8)
++                .lines().filter { it.isNotBlank() }.takeLast(5).joinToString("\n")
++        }.getOrDefault("(sin registro de arranque de QEMU)")
++    }
++
+     fun launchProfile(profile: IsoProfileEntity) {
+         refreshHardware()
+         val hw = _hardware.value
+@@ -746,7 +774,16 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+             while (true) {
+                 delay(1000L)
+                 val stats = NativeVmBridge.getStats()
+-                if (stats.runningStateCode == 0) break
++                if (stats.runningStateCode == 0) {
++                    if (_vmSession.value is VmSessionState.Running) {
++                        val tail = readQemuStderrTail(profile)
++                        repository.appendLog(profile.id, profile.name, "VM_CERRADA", tail.take(300))
++                        _toastMessage.value = "La VM se cerró al arrancar:\n$tail"
++                        _vmSession.value = VmSessionState.Error(profile, "La VM se cerró al arrancar.\n$tail")
++                        stopForegroundService()
++                    }
++                    break
++                }
+                 currentElapsedSeconds++
+                 _vmSession.value = VmSessionState.Running(
+                     profile = profile,

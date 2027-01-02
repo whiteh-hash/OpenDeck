@@ -139,6 +139,16 @@ jobs:
             tar -xJf "$WB/qemu-9.2.0.tar.xz" -C /tmp/qemu-fw --strip-components=1 qemu-9.2.0/pc-bios/edk2-aarch64-code.fd
             cp /tmp/qemu-fw/pc-bios/edk2-aarch64-code.fd "$FW"; echo "Firmware desde pc-bios del tarball QEMU."
           fi
+          # pflash de virt: 64 MiB exactos por unidad. Los fallbacks
+          # split-code miden 4-8 MiB; sin rellenar, QEMU aborta el
+          # arranque por tamaño de dispositivo pflash.
+          FW_SIZE="$(stat -c%s "$FW")"
+          echo "Firmware crudo: $FW_SIZE bytes"
+          if [ "$FW_SIZE" -lt 67108864 ]; then
+            truncate -s 67108864 "$FW"
+            echo "Firmware rellenado a 67108864 bytes (tamaño pflash de virt)"
+          fi
+          sha256sum "$FW" || true
           test -s "$FW"
           ls -lh "$FW"
 
