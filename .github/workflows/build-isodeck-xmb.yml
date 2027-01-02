@@ -57,6 +57,23 @@ jobs:
         with:
           submodules: true
 
+      # Mismos parches locales que en el job de la app (scripts/build-
+      # isodeck-xmb.sh): si un fix toca native/build_qemu_arm64.sh, aquí
+      # también debe aplicarse antes de compilar QEMU.
+      - name: Apply local patches to the pinned copy
+        run: |
+          for p in "$PWD"/patches/isodeck-xmb/*.patch; do
+            [ -e "$p" ] || continue
+            if git -C external/ISODECK-XMB apply --check "$p" 2>/dev/null; then
+              git -C external/ISODECK-XMB apply "$p" && echo "Patch aplicado: $p"
+            elif git -C external/ISODECK-XMB apply --reverse --check "$p" >/dev/null 2>&1; then
+              echo "Patch ya aplicado: $p"
+            else
+              echo "::error::El parche local no aplica limpio sobre la copia fijada: $p"
+              exit 1
+            fi
+          done
+
       - name: Install native build dependencies
         run: |
           sudo apt-get update
@@ -79,15 +96,74 @@ jobs:
           path: |
             external/ISODECK-XMB/app/src/main/jniLibs/arm64-v8a
             external/ISODECK-XMB/app/src/main/assets/firmware
-          key: qemu-arm64-v9.2.0-ndk28-${{ hashFiles('external/ISODECK-XMB/native/build_qemu_arm64.sh') }}
+          key: qemu-arm64-v9.2.0-ndk28-${{ hashFiles('external/ISODECK-XMB/native/build_qemu_arm64.sh', 'patches/isodeck-xmb/*.patch', '.github/workflows/build-isodeck-xmb.yml') }}
+
+      # Firmware UEFI: el script de la copia lo descarga de Linaro y si esa
+      # URL falla (404/red) aborta antes de compilar nada — era el punto
+      # débil del primer run nativo. Se deja el archivo en su sitio (el
+      # script lo salta si ya existe) probando fuentes en orden: Linaro,
+      # paquete qemu-efi-aarch64 de Ubuntu, y pc-bios del propio tarball
+      # de QEMU 9.2.0 (edk2-aarch64-code.fd).
+      - name: Stage UEFI firmware (with fallbacks)
+        run: |
+          FW="external/ISODECK-XMB/app/src/main/assets/firmware/QEMU_EFI.fd"
+          if [ -s "$FW" ]; then
+            echo "Firmware ya presente ($(stat -c%s "$FW") bytes)."
+          else
+            mkdir -p "$(dirname "$FW")"
+            if curl -fsSL --retry 3 --max-time 180 "https://releases.linaro.org/components/kernel/uefi-linaro/latest/release/qemu64/QEMU_EFI.fd" -o "$FW.tmp" 2>/tmp/fw1.log && [ -s "$FW.tmp" ]; then
+              mv "$FW.tmp" "$FW"; echo "Firmware desde Linaro."
+            else
+              echo "::warning::Linaro falló; pruebo apt qemu-efi-aarch64"; tail -n 3 /tmp/fw1.log || true
+              rm -rf /tmp/efi-deb && mkdir -p /tmp/efi-deb
+              ( cd /tmp/efi-deb && apt-get download qemu-efi-aarch64 >/dev/null 2>&1 && dpkg-deb -x ./*.deb root ) || true
+              found="$(find /tmp/efi-deb/root \( -name 'QEMU_EFI.fd' -o -name 'edk2-aarch64-code.fd' \) 2>/dev/null | head -n 1)"
+              if [ -n "$found" ]; then cp "$found" "$FW"; echo "Firmware desde paquete Ubuntu: $found"; fi
+            fi
+          fi
+          if [ ! -s "$FW" ]; then
+            echo "::warning::Sin firmware aún; extrayendo edk2-aarch64-code.fd del tarball de QEMU 9.2.0"
+            WB="external/ISODECK-XMB/.native-build"; mkdir -p "$WB" /tmp/qemu-fw
+            curl -fsSL --retry 3 "https://download.qemu.org/qemu-9.2.0.tar.xz" -o "$WB/qemu-9.2.0.tar.xz"
+            tar -xJf "$WB/qemu-9.2.0.tar.xz" -C /tmp/qemu-fw --strip-components=1 qemu-9.2.0/pc-bios/edk2-aarch64-code.fd
+            cp /tmp/qemu-fw/pc-bios/edk2-aarch64-code.fd "$FW"; echo "Firmware desde pc-bios del tarball QEMU."
+          fi
+          test -s "$FW"
+          ls -lh "$FW"
 
       - name: Cross-compile libqemu-system-aarch64.so
         if: steps.cache-qemu.outputs.cache-hit != 'true'
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
+          set +e
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          ls "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep -E "aarch64-linux-android29-clang$|llvm-strip$" || echo "::warning::no veo el clang/strip esperado en el toolchain"
+          meson --version || true
+          ninja --version || true
+          pkg-config --modversion glib-2.0 pixman-1 || echo "::warning::pkg-config no ve glib/pixman del host"
           chmod +x external/ISODECK-XMB/native/build_qemu_arm64.sh
-          ./external/ISODECK-XMB/native/build_qemu_arm64.sh
+          ./external/ISODECK-XMB/native/build_qemu_arm64.sh 2>&1 | tee /tmp/qemu-build.log
+          code="${PIPESTATUS[0]}"
+          if [ "$code" -ne 0 ]; then
+            echo "::error::build_qemu_arm64.sh falló con exit $code — últimas líneas del log:"
+            python3 - <<'PY'
+          lines = open("/tmp/qemu-build.log", errors="replace").read().splitlines()[-40:]
+          for l in lines:
+              t = l.replace("%", "%25").replace("\r", " ")
+              print(f"::error::{t[:280]}")
+          PY
+            exit "$code"
+          fi
+
+      - name: Upload QEMU build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-build-log-${{ github.run_id }}
+          path: /tmp/qemu-build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Stage QEMU engine artifact
         run: |
