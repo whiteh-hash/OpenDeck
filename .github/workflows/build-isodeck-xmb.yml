@@ -18,6 +18,7 @@ on:
       - ".gitmodules"
       - "scripts/build-isodeck-xmb.sh"
       - "scripts/watch-isodeck-xmb.sh"
+      - "patches/isodeck-xmb/**"
       - ".github/workflows/build-isodeck-xmb.yml"
   pull_request:
     paths:
@@ -25,6 +26,7 @@ on:
       - ".gitmodules"
       - "scripts/build-isodeck-xmb.sh"
       - "scripts/watch-isodeck-xmb.sh"
+      - "patches/isodeck-xmb/**"
       - ".github/workflows/build-isodeck-xmb.yml"
   schedule:
     - cron: "23 7 * * 1"

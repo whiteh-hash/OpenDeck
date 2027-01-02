@@ -76,6 +76,27 @@ fi
 [ -x "${SUBMODULE_PATH}/gradlew" ] || blocked "no está inicializada la copia en ${SUBMODULE_PATH}. Ejecuta: git submodule update --init -- ${SUBMODULE_PATH}"
 PINNED_SHA="$(git -C "${SUBMODULE_PATH}" rev-parse --short HEAD 2>/dev/null || echo desconocido)"
 
+# --- Parche(s) locales de OpenDeck sobre la copia fijada ------------------------
+# La copia es un submódulo fijado a upstream; las correcciones que aún no están
+# en upstream viven como parches versionados en patches/isodeck-xmb/ y se
+# aplican sobre el checkout al compilar (idempotente entre invocaciones,
+# p. ej. compilación y tests son llamadas separadas al mismo script).
+apply_local_patches() {
+    local patch_file
+    for patch_file in "${REPO_ROOT}/patches/isodeck-xmb/"*.patch; do
+        [ -f "${patch_file}" ] || continue
+        if git -C "${SUBMODULE_PATH}" apply --check "${patch_file}" 2>/dev/null; then
+            git -C "${SUBMODULE_PATH}" apply "${patch_file}"
+            echo "Patch aplicado a la copia fijada: ${patch_file}"
+        elif git -C "${SUBMODULE_PATH}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+            echo "Patch ya aplicado a la copia fijada: ${patch_file}"
+        else
+            blocked "el parche ${patch_file} no aplica limpio sobre la copia fijada (${PINNED_SHA}); rebásalo contra el nuevo pin en patches/isodeck-xmb/"
+        fi
+    done
+}
+apply_local_patches
+
 # --- JDK 17 --------------------------------------------------------------------
 JAVA_BIN=""
 if [ -n "${JAVA_HOME:-}" ] && [ -x "${JAVA_HOME}/bin/java" ]; then

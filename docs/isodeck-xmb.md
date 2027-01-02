@@ -54,9 +54,19 @@ La copia se compila desde OpenDeck, no solo en su repo de origen:
   verificar que la copia compila; no es distribuible como identidad
   estable. Con `KEYSTORE_PATH`/`STORE_PASSWORD`/`KEY_PASSWORD` definidos,
   se usa esa firma.
+- **Parches locales:** las correcciones aún no presentes en el pin fijado
+  viven en `patches/isodeck-xmb/*.patch` (versionadas en este repo) y el
+  script las aplica sobre el checkout del submódulo al compilar, de forma
+  idempotente. Si upstream las integra, el parche se retira al bumpear el
+  pin (el script falla avisando si un parche deja de aplicar limpio).
+  Parche actual: `0001-imported-iso-appears-in-library.patch` (ver abajo).
 - **Nativo:** se compila con `enableNativeBuild=false` (sin el motor QEMU
   embebido, igual que el fallback del workflow upstream), así que no
-  requiere NDK ni la compilación cruzada de QEMU.
+  requiere NDK ni la compilación cruzada de QEMU. **Consecuencia:** este
+  APK importa, lista e inspecciona ISOs, pero al *arrancar* un contenedor
+  muestra la pantalla «motor no embebido» en vez de ejecutar la VM: para
+  arrancar Kali hace falta además el job de compilación cruzada de QEMU
+  (NDK r28) y compilar con `enableNativeBuild=true`.
 - **CI en este repo:** `.github/workflows/build-isodeck-xmb.yml` corre al
   cambiar el pin (`external/ISODECK-XMB`), `.gitmodules` o la tubería de
   compilación, en PRs que tocan eso, semanalmente y con dispatch manual.
@@ -188,6 +198,28 @@ correcciones:
     **La copia fijada compila, pasa sus tests y firma dentro de OpenDeck.**
     La firma es efímera de CI: el artefacto verifica la compilación, no
     es una identidad distribuible.
+- **Reporte en dispositivo (2027-01-02): «importé mi ISO Kali Linux y no
+  aparece nada»** al probar el APK. Causas en el flujo de importación de la
+  copia fijada: (1) cualquier excepción leyendo el flujo SAF (USB/SD/nube)
+  se propagaba fuera de `Iso9660Parser.inspectUri` y dejaba el inspector
+  atrapado en el spinner «Leyendo cabecera ISO…» sin mostrar nada;
+  (2) elegir la ISO solo la dejaba *preparada* en el inspector — sin pulsar
+  además «Crear contenedor» no se creaba nada en la biblioteca y nada
+  avisaba de ese paso; (3) un fallo al guardar tampoco se comunicaba.
+  Corrección como parche local de este repo
+  (`patches/isodeck-xmb/0001-imported-iso-appears-in-library.patch`,
+  aplicado por `scripts/build-isodeck-xmb.sh`): el parser convierte todo
+  fallo de lectura en error visible (y tolera lecturas `0` transitorias de
+  proveedores SAF), el ViewModel atrapa cualquier fallo de inspección sin
+  quedarse en `isParsing`, **la ISO importada crea su contenedor al momento
+  y aparece en Sistemas** (quedando adoptada en edición para ajustar sin
+  duplicar), el guardado muestra su error si falla, y el hub vacío gana un
+  botón directo «Importar ISO». Pendiente de verificación en CI de este
+  repo y de re-prueba en el dispositivo del usuario. Ojo: esto corrige la
+  *aparición/importación*; el *arranque* de Kali en la consola sigue
+  requiriendo el motor QEMU embebido (ver «Nativo» arriba), y la ISO debe
+  ser ARM64 para ejecutarse en este host (una ISO amd64 se lista e
+  inspecciona, pero no puede arrancar en QEMU aarch64).
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
