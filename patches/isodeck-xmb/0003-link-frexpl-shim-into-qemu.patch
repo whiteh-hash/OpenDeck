@@ -1,0 +1,28 @@
+diff --git a/native/build_qemu_arm64.sh b/native/build_qemu_arm64.sh
+index b821793..bf4d264 100644
+--- a/native/build_qemu_arm64.sh
++++ b/native/build_qemu_arm64.sh
+@@ -46,6 +46,14 @@ BUILD_DIR="$WORK_DIR/build-qemu"
+ mkdir -p "$BUILD_DIR"
+ cd "$BUILD_DIR"
+ 
++# Local patch (OpenDeck 0003): bionic no exporta frexpl/ldexpl y glib los
++# referencia desde su gnulib; si el prefijo trae el shim (lo construye
++# scripts/native-qemu-deps.sh de OpenDeck), enlázalo en el binario final.
++SHIM_LDFLAGS=""
++if [[ -f "$SYSROOT_OUT/lib/libfrexplshim.a" ]]; then
++  SHIM_LDFLAGS="-L$SYSROOT_OUT/lib -lfrexplshim"
++fi
++
+ "$QEMU_SRC/configure" \
+   --cross-prefix="${TOOLCHAIN}/bin/${TRIPLE}${API_LEVEL}-" \
+   --target-list=aarch64-softmmu \
+@@ -59,7 +67,7 @@ cd "$BUILD_DIR"
+   --disable-tools \
+   --disable-guest-agent \
+   --extra-cflags="-O3 -fPIC -march=armv8.2-a -mtune=cortex-a76 -flto=thin" \
+-  --extra-ldflags="-Wl,-z,max-page-size=16384 -flto=thin"
++  --extra-ldflags="-Wl,-z,max-page-size=16384 -flto=thin ${SHIM_LDFLAGS}"
+ 
+ ninja -j"$(nproc)" qemu-system-aarch64
+ cp -f "$BUILD_DIR/qemu-system-aarch64" "$JNILIBS_DIR/libqemu-system-aarch64.so"

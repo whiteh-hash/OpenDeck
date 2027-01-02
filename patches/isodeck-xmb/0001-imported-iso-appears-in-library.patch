@@ -1,0 +1,186 @@
+diff --git a/app/src/main/java/com/example/hardware/Iso9660Parser.kt b/app/src/main/java/com/example/hardware/Iso9660Parser.kt
+index 2ea89bc..1dfa8eb 100644
+--- a/app/src/main/java/com/example/hardware/Iso9660Parser.kt
++++ b/app/src/main/java/com/example/hardware/Iso9660Parser.kt
+@@ -39,14 +39,24 @@ object Iso9660Parser {
+                 "No se pudo abrir el archivo ISO desde el proveedor SAF."
+             )
+ 
++        // Cualquier fallo de lectura de un proveedor SAF (USB, SD, nube)
++        // debe convertirse en resultado de error visible, NUNCA en una
++        // excepción que deje el inspector atrapado en el spinner de
++        // "Leyendo cabecera ISO..." sin mostrar nada al usuario.
++        try {
+         stream.use { input ->
+             // Step 1: Read first 1 MB sample for SHA-256 fingerprint + boot sector parsing
+             val digest = MessageDigest.getInstance("SHA-256")
+             val sampleBuffer = ByteArray(HASH_SAMPLE_BYTES)
+             var totalRead = 0
++            var zeroReads = 0
+             while (totalRead < HASH_SAMPLE_BYTES) {
+                 val n = input.read(sampleBuffer, totalRead, HASH_SAMPLE_BYTES - totalRead)
+-                if (n <= 0) break
++                if (n < 0) break
++                if (n == 0) {
++                    // Algunos proveedores SAF devuelven 0 de forma transitoria.
++                    if (++zeroReads > 1000) break else continue
++                }
+                 digest.update(sampleBuffer, totalRead, n)
+                 totalRead += n
+             }
+@@ -98,6 +108,12 @@ object Iso9660Parser {
+                 recommendedDisplay = evaluated.recommendedDisplay
+             )
+         }
++        } catch (e: Exception) {
++            buildErrorResult(
++                uri.toString(), fileName, sizeBytes,
++                "Error leyendo la ISO: ${e.message ?: e.javaClass.simpleName}"
++            )
++        }
+     }
+ 
+     fun evaluateCompatibility(
+diff --git a/app/src/main/java/com/example/ui/IsoDeckViewModel.kt b/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
+index 9301448..422d4a4 100644
+--- a/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
++++ b/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
+@@ -212,7 +212,32 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+ 
+         viewModelScope.launch {
+             val hw = _hardware.value
+-            val result = Iso9660Parser.inspectUri(getApplication(), uri, hw)
++            val result = runCatching { Iso9660Parser.inspectUri(getApplication(), uri, hw) }
++                .getOrElse { e ->
++                    // Nunca dejar el inspector en isParsing=true: ante cualquier
++                    // fallo de lectura se muestra el error en pantalla.
++                    IsoInspectionResult(
++                        uriString = uri.toString(),
++                        fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "imagen.iso",
++                        sizeBytes = 0L,
++                        isIso9660Valid = false,
++                        volumeId = "ERROR",
++                        systemId = "-",
++                        publisherId = "-",
++                        hasElToritoBoot = false,
++                        architecture = IsoArchitecture.UNKNOWN,
++                        distro = DistroFamily.CUSTOM,
++                        sha256Preview = "N/A",
++                        compatibilityTier = CompatibilityTier.INCOMPATIBLE,
++                        diagnosticChecks = listOf(
++                            DiagnosticCheck("Lectura SAF", e.message ?: e.javaClass.simpleName, passed = false)
++                        ),
++                        recommendedRamMb = 1024,
++                        recommendedVcpu = 2,
++                        recommendedDisplay = DisplayPreset.PSP_960_544,
++                        errorMessage = e.message ?: e.javaClass.simpleName
++                    )
++                }
+             val suggestedName = existingName.ifBlank {
+                 result.fileName
+                     .substringBeforeLast('.')
+@@ -246,6 +271,17 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+                 eventType = "INSPECCIÓN",
+                 details = "${result.architecture.label} · ${result.compatibilityTier.label}"
+             )
++
++            // La ISO recién importada debe APARECER en la biblioteca al momento:
++            // se crea ya su contenedor con los valores recomendados y se adopta
++            // como perfil en edición (los ajustes posteriores se guardan con
++            // «Guardar cambios»), en vez de exigir un «Crear contenedor» final
++            // que el usuario puede no descubrir y dar la sensación de que la
++            // importación "no aparece nada". Importar otra ISO dentro del
++            // inspector actualiza este mismo contenedor, no crea duplicados.
++            if (existingEditingId == null && result.errorMessage == null) {
++                saveStagingToLibrary(navigateToHubAfterSave = false)
++            }
+         }
+     }
+ 
+@@ -300,7 +336,7 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+         _staging.update(transform)
+     }
+ 
+-    fun saveStagingToLibrary() {
++    fun saveStagingToLibrary(navigateToHubAfterSave: Boolean = true) {
+         val st = _staging.value
+         val info = st.inspection ?: return
+         val cleanName = st.profileName.trim().ifBlank {
+@@ -308,6 +344,7 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+         }
+ 
+         viewModelScope.launch {
++          try {
+             val containerId = st.existingContainerId ?: ContainerManager.generateContainerId()
+             val container = ContainerManager.provision(
+                 context = getApplication(),
+@@ -353,10 +390,21 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+                 repository.updateProfile(entity)
+                 _toastMessage.value = "Contenedor ${container.containerId} actualizado (${st.orientation.ratioText})"
+             } else {
+-                repository.saveProfile(entity)
+-                _toastMessage.value = "Contenedor ${container.containerId} creado (${st.orientation.ratioText})"
++                val savedId = repository.saveProfile(entity)
++                _toastMessage.value = if (navigateToHubAfterSave) {
++                    "Contenedor ${container.containerId} creado (${st.orientation.ratioText})"
++                } else {
++                    "ISO importada: contenedor ${container.containerId} creado y visible en Sistemas. Ajusta lo que necesites y pulsa «Guardar cambios»."
++                }
+                 _selectedProfileIndex.value = 0
+                 _selectedCategory.value = XmbCategory.SYSTEMS
++                if (!navigateToHubAfterSave) {
++                    // Adoptar el perfil recién creado como el que se está
++                    // editando: importar otra ISO lo actualiza, no duplica.
++                    _staging.update {
++                        it.copy(editingProfileId = savedId, existingContainerId = container.containerId)
++                    }
++                }
+             }
+             repository.appendLog(
+                 profileId = st.editingProfileId,
+@@ -365,7 +413,14 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+                 details = "${container.containerId} · ${st.orientation.ratioText} · ${st.ramMb} MB · ${st.networkMode.label}"
+             )
+             refreshContainerReports()
+-            _activeScreen.value = ActiveScreen.XmbHub
++            if (navigateToHubAfterSave) {
++                _activeScreen.value = ActiveScreen.XmbHub
++            }
++          } catch (e: Exception) {
++            // Nunca fallar en silencio: el guardado no creó nada visible y
++            // el usuario debe ver el motivo en vez de una pantalla sin cambios.
++            _toastMessage.value = "No se pudo guardar el contenedor: ${e.message ?: e.javaClass.simpleName}"
++          }
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/example/ui/screens/XmbHubScreen.kt b/app/src/main/java/com/example/ui/screens/XmbHubScreen.kt
+index bae2a06..bfc1e6c 100644
+--- a/app/src/main/java/com/example/ui/screens/XmbHubScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/XmbHubScreen.kt
+@@ -321,10 +321,24 @@ private fun ContainersAxis(
+                     )
+                     Spacer(modifier = Modifier.height(8.dp))
+                     Text(
+-                        text = "Pulsa el botón superior «Crear contenedor» para elegir un nombre, formato 9:16 o 16:9 e importar tu imagen ISO.",
++                        text = "Pulsa «Importar ISO» para elegir tu imagen: al importarla, su contenedor aparece aquí al momento y podrás ajustar nombre, formato 9:16 o 16:9, RAM y red en el inspector.",
+                         style = MaterialTheme.typography.bodySmall,
+                         color = TextSecondary
+                     )
++                    Spacer(modifier = Modifier.height(12.dp))
++                    Button(
++                        onClick = onImportIso,
++                        shape = RoundedCornerShape(4.dp),
++                        colors = ButtonDefaults.buttonColors(
++                            containerColor = TextPrimary,
++                            contentColor = ObsidianVoid
++                        ),
++                        modifier = Modifier.heightIn(min = 48.dp).testTag("empty_import_iso_button")
++                    ) {
++                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
++                        Spacer(modifier = Modifier.width(6.dp))
++                        Text("Importar ISO", fontWeight = FontWeight.SemiBold)
++                    }
+                 }
+             } else {
+                 LazyColumn(modifier = Modifier.fillMaxSize()) {
