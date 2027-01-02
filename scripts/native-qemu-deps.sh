@@ -206,7 +206,6 @@ strip = '$TOOLCHAIN/bin/llvm-strip'
 pkg-config = 'pkg-config'
 
 [properties]
-sys_root = '$SYSROOT'
 needs_exe_wrapper = true
 
 [host_machine]
