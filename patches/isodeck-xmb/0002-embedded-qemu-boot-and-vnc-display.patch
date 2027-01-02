@@ -1,0 +1,756 @@
+diff --git a/app/src/main/cpp/native_vm_bridge.cpp b/app/src/main/cpp/native_vm_bridge.cpp
+index 3b2e7d5..9374f23 100644
+--- a/app/src/main/cpp/native_vm_bridge.cpp
++++ b/app/src/main/cpp/native_vm_bridge.cpp
+@@ -84,6 +84,12 @@ bool loadBundledQemu() {
+     }
+     gState.qemuHandle = handle;
+     gState.qemuMain = reinterpret_cast<QemuMainFn>(dlsym(handle, "isodeck_qemu_main"));
++    if (!gState.qemuMain) {
++        // El QEMU empaquetado se construye desde el código stock (sin parche
++        // que exporte isodeck_qemu_main): su entry point es el `main`
++        // estándar del binario qemu-system-aarch64 renombrado a .so.
++        gState.qemuMain = reinterpret_cast<QemuMainFn>(dlsym(handle, "main"));
++    }
+     gState.qemuStop = reinterpret_cast<QemuStopFn>(dlsym(handle, "isodeck_qemu_shutdown"));
+     gState.qemuPointer = reinterpret_cast<QemuPointerFn>(dlsym(handle, "isodeck_qemu_pointer_event"));
+     gState.qemuWheel = reinterpret_cast<QemuWheelFn>(dlsym(handle, "isodeck_qemu_wheel_event"));
+@@ -170,7 +176,9 @@ Java_com_example_runtime_NativeVmBridge_nativeStartVm(
+         "-device", "virtio-gpu-pci",
+         "-device", "virtio-keyboard-pci",
+         "-device", "virtio-mouse-pci",
+-        "-drive", "file=" + disk + ",if=virtio,format=qcow2,cache=writeback",
++        // Disco raw: la app crea el archivo como imagen raw dispersa
++        // (sparse) de tamaño completo; no hay qemu-img para generar qcow2.
++        "-drive", "file=" + disk + ",if=virtio,format=raw,cache=writeback",
+         "-cdrom", iso,
+         "-boot", "d",
+         "-serial", "file:" + logFile,
+diff --git a/app/src/main/java/com/example/input/VmInputRouter.kt b/app/src/main/java/com/example/input/VmInputRouter.kt
+index 6e564a6..a5dba35 100644
+--- a/app/src/main/java/com/example/input/VmInputRouter.kt
++++ b/app/src/main/java/com/example/input/VmInputRouter.kt
+@@ -48,6 +48,42 @@ class VmInputRouter {
+     private val _state = MutableStateFlow(InputRouterState())
+     val state: StateFlow<InputRouterState> = _state.asStateFlow()
+ 
++    /**
++     * Pantalla/entrada real vía VNC cuando el cliente está conectado (el
++     * QEMU stock no exporta la API custom isodeck_qemu_* que el bridge
++     * buscaba); si no, se delega en el bridge nativo como antes.
++     */
++    @Volatile
++    var vncClient: VncDisplayClient? = null
++
++    private fun dispatchPointer(x: Int, y: Int, buttonMask: Int, relative: Boolean) {
++        val client = vncClient
++        if (client != null && client.isConnected) {
++            if (relative) client.pointerRelative(x.toFloat(), y.toFloat(), buttonMask)
++            else client.pointerAbsolute(x.toFloat(), y.toFloat(), buttonMask)
++        } else {
++            NativeVmBridge.sendPointer(x, y, buttonMask, relative)
++        }
++    }
++
++    private fun dispatchWheel(deltaX: Int, deltaY: Int) {
++        val client = vncClient
++        if (client != null && client.isConnected) {
++            client.wheel(deltaY)
++        } else {
++            NativeVmBridge.sendWheel(deltaX, deltaY)
++        }
++    }
++
++    private fun dispatchKey(qKeyCode: Int, down: Boolean) {
++        val client = vncClient
++        if (client != null && client.isConnected) {
++            client.key(qKeyCode, down)
++        } else {
++            NativeVmBridge.sendKey(qKeyCode, down)
++        }
++    }
++
+     companion object {
+         const val BUTTON_LEFT = 1 shl 0
+         const val BUTTON_MIDDLE = 1 shl 1
+@@ -91,7 +127,7 @@ class VmInputRouter {
+         val nextX = (current.cursorX + scaledX).coerceIn(0f, current.fbWidth.toFloat())
+         val nextY = (current.cursorY + scaledY).coerceIn(0f, current.fbHeight.toFloat())
+ 
+-        NativeVmBridge.sendPointer(scaledX.roundToInt(), scaledY.roundToInt(), buttonMask, relative = true)
++        dispatchPointer(scaledX.roundToInt(), scaledY.roundToInt(), buttonMask, relative = true)
+         _state.update {
+             it.copy(
+                 cursorX = nextX,
+@@ -108,7 +144,7 @@ class VmInputRouter {
+         val clampedX = x.coerceIn(0f, current.fbWidth.toFloat())
+         val clampedY = y.coerceIn(0f, current.fbHeight.toFloat())
+ 
+-        NativeVmBridge.sendPointer(clampedX.roundToInt(), clampedY.roundToInt(), buttonMask, relative = false)
++        dispatchPointer(clampedX.roundToInt(), clampedY.roundToInt(), buttonMask, relative = false)
+         _state.update {
+             it.copy(
+                 cursorX = clampedX,
+@@ -123,8 +159,8 @@ class VmInputRouter {
+     fun clickButton(buttonBit: Int, label: String) {
+         val cur = _state.value
+         val pressedMask = cur.activeButtonMask or buttonBit
+-        NativeVmBridge.sendPointer(cur.cursorX.roundToInt(), cur.cursorY.roundToInt(), pressedMask, relative = false)
+-        NativeVmBridge.sendPointer(cur.cursorX.roundToInt(), cur.cursorY.roundToInt(), cur.activeButtonMask, relative = false)
++        dispatchPointer(cur.cursorX.roundToInt(), cur.cursorY.roundToInt(), pressedMask, relative = false)
++        dispatchPointer(cur.cursorX.roundToInt(), cur.cursorY.roundToInt(), cur.activeButtonMask, relative = false)
+         _state.update {
+             it.copy(
+                 totalEventsDispatched = it.totalEventsDispatched + 2,
+@@ -136,7 +172,7 @@ class VmInputRouter {
+     fun setButtonDown(buttonBit: Int, down: Boolean, label: String) {
+         val cur = _state.value
+         val nextMask = if (down) cur.activeButtonMask or buttonBit else cur.activeButtonMask and buttonBit.inv()
+-        NativeVmBridge.sendPointer(cur.cursorX.roundToInt(), cur.cursorY.roundToInt(), nextMask, relative = false)
++        dispatchPointer(cur.cursorX.roundToInt(), cur.cursorY.roundToInt(), nextMask, relative = false)
+         _state.update {
+             it.copy(
+                 activeButtonMask = nextMask,
+@@ -151,7 +187,7 @@ class VmInputRouter {
+         val sx = (deltaX * s).roundToInt()
+         val sy = (deltaY * s).roundToInt()
+         if (sx == 0 && sy == 0) return
+-        NativeVmBridge.sendWheel(sx, sy)
++        dispatchWheel(sx, sy)
+         _state.update {
+             it.copy(
+                 totalEventsDispatched = it.totalEventsDispatched + 1,
+@@ -181,12 +217,12 @@ class VmInputRouter {
+                 lastEventSummary = "$name: ${newSticky.name}"
+             )
+         }
+-        NativeVmBridge.sendKey(qKey, pressedNow)
++        dispatchKey(qKey, pressedNow)
+     }
+ 
+     fun tapSpecialKey(qKeyCode: Int, label: String) {
+-        NativeVmBridge.sendKey(qKeyCode, true)
+-        NativeVmBridge.sendKey(qKeyCode, false)
++        dispatchKey(qKeyCode, true)
++        dispatchKey(qKeyCode, false)
+         consumeOneShotModifiers()
+         _state.update {
+             it.copy(
+@@ -197,8 +233,8 @@ class VmInputRouter {
+     }
+ 
+     fun sendMacro(label: String, vararg qKeys: Int) {
+-        qKeys.forEach { NativeVmBridge.sendKey(it, true) }
+-        qKeys.reversed().forEach { NativeVmBridge.sendKey(it, false) }
++        qKeys.forEach { dispatchKey(it, true) }
++        qKeys.reversed().forEach { dispatchKey(it, false) }
+         _state.update {
+             it.copy(
+                 totalEventsDispatched = it.totalEventsDispatched + (qKeys.size * 2L),
+@@ -210,7 +246,7 @@ class VmInputRouter {
+     fun dispatchAndroidKeyEvent(event: KeyEvent): Boolean {
+         val qKey = AndroidKeyMapper.fromAndroidKeyCode(event.keyCode) ?: return false
+         val pressed = event.action == KeyEvent.ACTION_DOWN
+-        NativeVmBridge.sendKey(qKey, pressed)
++        dispatchKey(qKey, pressed)
+         if (!pressed) consumeOneShotModifiers()
+         _state.update {
+             it.copy(
+@@ -225,10 +261,10 @@ class VmInputRouter {
+         if (text.isEmpty()) return
+         for (ch in text) {
+             val chord = AndroidKeyMapper.fromChar(ch) ?: continue
+-            if (chord.shift) NativeVmBridge.sendKey(AndroidKeyMapper.Q_LEFTSHIFT, true)
+-            NativeVmBridge.sendKey(chord.qKeyCode, true)
+-            NativeVmBridge.sendKey(chord.qKeyCode, false)
+-            if (chord.shift) NativeVmBridge.sendKey(AndroidKeyMapper.Q_LEFTSHIFT, false)
++            if (chord.shift) dispatchKey(AndroidKeyMapper.Q_LEFTSHIFT, true)
++            dispatchKey(chord.qKeyCode, true)
++            dispatchKey(chord.qKeyCode, false)
++            if (chord.shift) dispatchKey(AndroidKeyMapper.Q_LEFTSHIFT, false)
+             delay(14L)
+         }
+         _state.update {
+@@ -242,16 +278,16 @@ class VmInputRouter {
+     private fun consumeOneShotModifiers() {
+         val cur = _state.value
+         if (cur.ctrlState == StickyState.ONE_SHOT) {
+-            NativeVmBridge.sendKey(AndroidKeyMapper.Q_LEFTCTRL, false)
++            dispatchKey(AndroidKeyMapper.Q_LEFTCTRL, false)
+         }
+         if (cur.altState == StickyState.ONE_SHOT) {
+-            NativeVmBridge.sendKey(AndroidKeyMapper.Q_LEFTALT, false)
++            dispatchKey(AndroidKeyMapper.Q_LEFTALT, false)
+         }
+         if (cur.superState == StickyState.ONE_SHOT) {
+-            NativeVmBridge.sendKey(AndroidKeyMapper.Q_LEFTMETA, false)
++            dispatchKey(AndroidKeyMapper.Q_LEFTMETA, false)
+         }
+         if (cur.shiftState == StickyState.ONE_SHOT) {
+-            NativeVmBridge.sendKey(AndroidKeyMapper.Q_LEFTSHIFT, false)
++            dispatchKey(AndroidKeyMapper.Q_LEFTSHIFT, false)
+         }
+         _state.update {
+             it.copy(
+diff --git a/app/src/main/java/com/example/input/VncDisplayClient.kt b/app/src/main/java/com/example/input/VncDisplayClient.kt
+new file mode 100644
+index 0000000..a186bcf
+--- /dev/null
++++ b/app/src/main/java/com/example/input/VncDisplayClient.kt
+@@ -0,0 +1,381 @@
++package com.example.input
++
++import android.graphics.Bitmap
++import android.util.Log
++import java.io.BufferedInputStream
++import java.io.DataInputStream
++import java.io.DataOutputStream
++import java.net.InetSocketAddress
++import java.net.Socket
++import kotlin.math.roundToInt
++
++/**
++ * Cliente VNC mínimo (RFB 3.8, solo encoding Raw) contra el servidor VNC
++ * que el propio QEMU embebido levanta en 127.0.0.1:5900 (-vnc 127.0.0.1:0).
++ *
++ * Es la vía de pantalla real para el QEMU stock: ese binario no exporta la
++ * API custom `isodeck_qemu_copy_framebuffer` que el bridge nativo buscaba,
++ * así que sin este cliente la consola se quedaba en negro aunque la VM
++ * arrancara. Hilo de lectura propio con reconexión; [onFrame] se invoca en
++ * ese hilo tras cada actualización con el [bitmap] ya actualizado.
++ */
++class VncDisplayClient(
++    private val onFrame: (Bitmap) -> Unit
++) {
++    @Volatile
++    var isConnected: Boolean = false
++        private set
++
++    @Volatile
++    private var running = false
++
++    private var socket: Socket? = null
++    private var output: DataOutputStream? = null
++    private val writeLock = Any()
++
++    @Volatile
++    var frameWidth: Int = 0
++        private set
++
++    @Volatile
++    var frameHeight: Int = 0
++        private set
++
++    @Volatile
++    var bitmap: Bitmap? = null
++        private set
++
++    private var cursorX = 0f
++    private var cursorY = 0f
++
++    fun connect(host: String = "127.0.0.1", port: Int = 5900) {
++        if (running) return
++        running = true
++        Thread({ connectLoop(host, port) }, "isodeck-vnc").start()
++    }
++
++    fun close() {
++        running = false
++        isConnected = false
++        runCatching { socket?.close() }
++        socket = null
++        output = null
++    }
++
++    private fun connectLoop(host: String, port: Int) {
++        var attempt = 0
++        while (running) {
++            try {
++                val s = Socket()
++                s.tcpNoDelay = true
++                s.connect(InetSocketAddress(host, port), 3000)
++                socket = s
++                val input = DataInputStream(BufferedInputStream(s.getInputStream()))
++                val out = DataOutputStream(s.getOutputStream())
++                output = out
++                handshake(input, out)
++                isConnected = true
++                Log.i(TAG, "VNC conectado ${frameWidth}x$frameHeight")
++                readLoop(input, out)
++            } catch (e: Exception) {
++                if (running) Log.w(TAG, "VNC intento $attempt falló: ${e.message}")
++            } finally {
++                isConnected = false
++                output = null
++                runCatching { socket?.close() }
++                socket = null
++            }
++            if (!running) break
++            attempt++
++            try {
++                Thread.sleep(1000)
++            } catch (_: InterruptedException) {
++                break
++            }
++        }
++    }
++
++    private fun handshake(input: DataInputStream, out: DataOutputStream) {
++        val serverVersion = ByteArray(12)
++        input.readFully(serverVersion)
++        // Eco de la versión del servidor (RFB 3.8).
++        synchronized(writeLock) {
++            out.write(serverVersion)
++            out.flush()
++        }
++        val count = input.readUnsignedByte()
++        if (count == 0) {
++            val len = input.readInt()
++            val reason = ByteArray(len)
++            input.readFully(reason)
++            throw IllegalStateException("VNC sin tipos de seguridad: ${String(reason)}")
++        }
++        val types = ByteArray(count)
++        input.readFully(types)
++        if (!types.contains(1.toByte())) {
++            throw IllegalStateException("VNC: tipo de seguridad None (1) no ofrecido")
++        }
++        synchronized(writeLock) {
++            out.writeByte(1)
++            out.flush()
++        }
++        val result = input.readInt()
++        if (result != 0) throw IllegalStateException("VNC: seguridad rechazada ($result)")
++        synchronized(writeLock) {
++            out.writeByte(1) // ClientInit: shared
++            out.flush()
++        }
++        // ServerInit
++        frameWidth = input.readUnsignedShort()
++        frameHeight = input.readUnsignedShort()
++        input.readUnsignedByte() // bits-per-pixel (32)
++        input.readUnsignedByte() // depth (24)
++        input.readUnsignedByte() // big-endian flag
++        input.readUnsignedByte() // true-colour flag
++        repeat(6) { input.readUnsignedShort() } // max + shifts
++        repeat(3) { input.readUnsignedByte() } // padding
++        val nameLen = input.readInt()
++        val name = ByteArray(nameLen)
++        input.readFully(name)
++        if (frameWidth <= 0 || frameHeight <= 0) {
++            throw IllegalStateException("VNC: framebuffer inválido")
++        }
++        Log.i(TAG, "VNC server ${String(name)} ${frameWidth}x$frameHeight")
++        bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
++        cursorX = frameWidth / 2f
++        cursorY = frameHeight / 2f
++        synchronized(writeLock) {
++            // SetPixelFormat: 32bpp, depth 24, LE, true-colour, shifts 16/8/0.
++            out.writeByte(0)
++            repeat(3) { out.writeByte(0) }
++            out.writeByte(32)
++            out.writeByte(24)
++            out.writeByte(0)
++            out.writeByte(1)
++            out.writeShort(255)
++            out.writeShort(255)
++            out.writeShort(255)
++            out.writeByte(16)
++            out.writeByte(8)
++            out.writeByte(0)
++            repeat(9) { out.writeByte(0) }
++            // SetEncodings: solo Raw (0).
++            out.writeByte(2)
++            out.writeByte(0)
++            out.writeShort(1)
++            out.writeInt(0)
++            writeUpdateRequest(out, incremental = false)
++            out.flush()
++        }
++    }
++
++    private fun writeUpdateRequest(out: DataOutputStream, incremental: Boolean) {
++        out.writeByte(3)
++        out.writeByte(if (incremental) 1 else 0)
++        out.writeShort(0)
++        out.writeShort(0)
++        out.writeShort(frameWidth)
++        out.writeShort(frameHeight)
++    }
++
++    private fun readLoop(input: DataInputStream, out: DataOutputStream) {
++        val bmp = bitmap ?: throw IllegalStateException("VNC: sin bitmap")
++        while (running) {
++            when (val type = input.readUnsignedByte()) {
++                0 -> { // FramebufferUpdate
++                    input.readUnsignedByte()
++                    val nRects = input.readUnsignedShort()
++                    repeat(nRects) {
++                        val x = input.readUnsignedShort()
++                        val y = input.readUnsignedShort()
++                        val w = input.readUnsignedShort()
++                        val h = input.readUnsignedShort()
++                        val enc = input.readInt()
++                        if (enc != 0) throw IllegalStateException("VNC: encoding no soportado $enc")
++                        val raw = ByteArray(w * h * 4)
++                        input.readFully(raw)
++                        val pixels = IntArray(w * h)
++                        var i = 0
++                        var p = 0
++                        while (i < pixels.size) {
++                            val idx = p * 4
++                            val b = raw[idx].toInt() and 0xFF
++                            val g = raw[idx + 1].toInt() and 0xFF
++                            val r = raw[idx + 2].toInt() and 0xFF
++                            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
++                            i++
++                            p++
++                        }
++                        if (w > 0 && h > 0) bmp.setPixels(pixels, 0, w, x, y, w, h)
++                    }
++                    onFrame(bmp)
++                    synchronized(writeLock) {
++                        writeUpdateRequest(out, incremental = true)
++                        out.flush()
++                    }
++                }
++                1 -> { // SetColourMap: descartar firstColour..+count
++                    input.readUnsignedByte()
++                    input.readUnsignedShort()
++                    val cnt = input.readUnsignedShort()
++                    skipFully(input, cnt * 6)
++                }
++                2 -> Unit // Bell
++                3 -> { // ServerCutText: descartar texto
++                    repeat(3) { input.readUnsignedByte() }
++                    skipFully(input, input.readInt())
++                }
++                else -> throw IllegalStateException("VNC: mensaje de servidor desconocido $type")
++            }
++        }
++    }
++
++    private fun skipFully(input: DataInputStream, bytes: Int) {
++        var remaining = bytes
++        while (remaining > 0) {
++            val skipped = input.skipBytes(remaining)
++            if (skipped <= 0) {
++                input.readUnsignedByte()
++                remaining--
++            } else {
++                remaining -= skipped
++            }
++        }
++    }
++
++    fun pointerAbsolute(x: Float, y: Float, buttonMask: Int) {
++        if (!isConnected) return
++        cursorX = x.coerceIn(0f, (frameWidth - 1).coerceAtLeast(0).toFloat())
++        cursorY = y.coerceIn(0f, (frameHeight - 1).coerceAtLeast(0).toFloat())
++        sendPointerLocked(cursorX.roundToInt(), cursorY.roundToInt(), buttonMask)
++    }
++
++    fun pointerRelative(dx: Float, dy: Float, buttonMask: Int) {
++        if (!isConnected) return
++        cursorX = (cursorX + dx).coerceIn(0f, (frameWidth - 1).coerceAtLeast(0).toFloat())
++        cursorY = (cursorY + dy).coerceIn(0f, (frameHeight - 1).coerceAtLeast(0).toFloat())
++        sendPointerLocked(cursorX.roundToInt(), cursorY.roundToInt(), buttonMask)
++    }
++
++    fun wheel(deltaY: Int) {
++        if (!isConnected || deltaY == 0) return
++        // Botones VNC: bit3 = rueda abajo (4), bit4 = rueda arriba (5).
++        val bit = if (deltaY > 0) 8 else 16
++        sendPointerLocked(cursorX.roundToInt(), cursorY.roundToInt(), bit)
++        sendPointerLocked(cursorX.roundToInt(), cursorY.roundToInt(), 0)
++    }
++
++    private fun sendPointerLocked(x: Int, y: Int, buttonMask: Int) {
++        val out = output ?: return
++        synchronized(writeLock) {
++            runCatching {
++                out.writeByte(5)
++                out.writeByte(buttonMask and 0x0F)
++                out.writeShort(x)
++                out.writeShort(y)
++                out.flush()
++            }
++        }
++    }
++
++    fun key(qKeyCode: Int, down: Boolean) {
++        if (!isConnected) return
++        val keysym = KEYSYMS[qKeyCode] ?: return
++        val out = output ?: return
++        synchronized(writeLock) {
++            runCatching {
++                out.writeByte(4)
++                out.writeByte(if (down) 1 else 0)
++                out.writeShort(0)
++                out.writeInt(keysym)
++                out.flush()
++            }
++        }
++    }
++
++    companion object {
++        private const val TAG = "IsoDeckVnc"
++
++        // QKeyCode (evdev, ver AndroidKeyMapper) -> X11 keysym RFB.
++        private val KEYSYMS: Map<Int, Int> = mapOf(
++            AndroidKeyMapper.Q_ESC to 0xFF1B,
++            AndroidKeyMapper.Q_1 to '1'.code,
++            AndroidKeyMapper.Q_2 to '2'.code,
++            AndroidKeyMapper.Q_3 to '3'.code,
++            AndroidKeyMapper.Q_4 to '4'.code,
++            AndroidKeyMapper.Q_5 to '5'.code,
++            AndroidKeyMapper.Q_6 to '6'.code,
++            AndroidKeyMapper.Q_7 to '7'.code,
++            AndroidKeyMapper.Q_8 to '8'.code,
++            AndroidKeyMapper.Q_9 to '9'.code,
++            AndroidKeyMapper.Q_0 to '0'.code,
++            AndroidKeyMapper.Q_MINUS to '-'.code,
++            AndroidKeyMapper.Q_EQUAL to '='.code,
++            AndroidKeyMapper.Q_BACKSPACE to 0xFF08,
++            AndroidKeyMapper.Q_TAB to 0xFF09,
++            AndroidKeyMapper.Q_Q to 'q'.code,
++            AndroidKeyMapper.Q_W to 'w'.code,
++            AndroidKeyMapper.Q_E to 'e'.code,
++            AndroidKeyMapper.Q_R to 'r'.code,
++            AndroidKeyMapper.Q_T to 't'.code,
++            AndroidKeyMapper.Q_Y to 'y'.code,
++            AndroidKeyMapper.Q_U to 'u'.code,
++            AndroidKeyMapper.Q_I to 'i'.code,
++            AndroidKeyMapper.Q_O to 'o'.code,
++            AndroidKeyMapper.Q_P to 'p'.code,
++            AndroidKeyMapper.Q_LEFTBRACE to '['.code,
++            AndroidKeyMapper.Q_RIGHTBRACE to ']'.code,
++            AndroidKeyMapper.Q_ENTER to 0xFF0D,
++            AndroidKeyMapper.Q_LEFTCTRL to 0xFFE3,
++            AndroidKeyMapper.Q_A to 'a'.code,
++            AndroidKeyMapper.Q_S to 's'.code,
++            AndroidKeyMapper.Q_D to 'd'.code,
++            AndroidKeyMapper.Q_F to 'f'.code,
++            AndroidKeyMapper.Q_G to 'g'.code,
++            AndroidKeyMapper.Q_H to 'h'.code,
++            AndroidKeyMapper.Q_J to 'j'.code,
++            AndroidKeyMapper.Q_K to 'k'.code,
++            AndroidKeyMapper.Q_L to 'l'.code,
++            AndroidKeyMapper.Q_SEMICOLON to ';'.code,
++            AndroidKeyMapper.Q_APOSTROPHE to '\''.code,
++            AndroidKeyMapper.Q_GRAVE to '`'.code,
++            AndroidKeyMapper.Q_LEFTSHIFT to 0xFFE1,
++            AndroidKeyMapper.Q_BACKSLASH to '\\'.code,
++            AndroidKeyMapper.Q_Z to 'z'.code,
++            AndroidKeyMapper.Q_X to 'x'.code,
++            AndroidKeyMapper.Q_C to 'c'.code,
++            AndroidKeyMapper.Q_V to 'v'.code,
++            AndroidKeyMapper.Q_B to 'b'.code,
++            AndroidKeyMapper.Q_N to 'n'.code,
++            AndroidKeyMapper.Q_M to 'm'.code,
++            AndroidKeyMapper.Q_COMMA to ','.code,
++            AndroidKeyMapper.Q_DOT to '.'.code,
++            AndroidKeyMapper.Q_SLASH to '/'.code,
++            AndroidKeyMapper.Q_LEFTALT to 0xFFE9,
++            AndroidKeyMapper.Q_SPACE to 0x20,
++            AndroidKeyMapper.Q_F1 to 0xFFBE,
++            AndroidKeyMapper.Q_F2 to 0xFFBF,
++            AndroidKeyMapper.Q_F3 to 0xFFC0,
++            AndroidKeyMapper.Q_F4 to 0xFFC1,
++            AndroidKeyMapper.Q_F5 to 0xFFC2,
++            AndroidKeyMapper.Q_F6 to 0xFFC3,
++            AndroidKeyMapper.Q_F7 to 0xFFC4,
++            AndroidKeyMapper.Q_F8 to 0xFFC5,
++            AndroidKeyMapper.Q_F9 to 0xFFC6,
++            AndroidKeyMapper.Q_F10 to 0xFFC7,
++            AndroidKeyMapper.Q_F11 to 0xFFC8,
++            AndroidKeyMapper.Q_F12 to 0xFFC9,
++            AndroidKeyMapper.Q_HOME to 0xFF50,
++            AndroidKeyMapper.Q_UP to 0xFF52,
++            AndroidKeyMapper.Q_PAGEUP to 0xFF55,
++            AndroidKeyMapper.Q_LEFT to 0xFF51,
++            AndroidKeyMapper.Q_RIGHT to 0xFF53,
++            AndroidKeyMapper.Q_END to 0xFF57,
++            AndroidKeyMapper.Q_DOWN to 0xFF54,
++            AndroidKeyMapper.Q_PAGEDOWN to 0xFF56,
++            AndroidKeyMapper.Q_INSERT to 0xFF63,
++            AndroidKeyMapper.Q_DELETE to 0xFFFF,
++            AndroidKeyMapper.Q_LEFTMETA to 0xFFEB
++        )
++    }
++}
+diff --git a/app/src/main/java/com/example/ui/IsoDeckViewModel.kt b/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
+index 9301448..6de8aff 100644
+--- a/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
++++ b/app/src/main/java/com/example/ui/IsoDeckViewModel.kt
+@@ -4,6 +4,7 @@ import android.app.Application
+ import android.content.Intent
+ import android.net.Uri
+ import android.os.Build
++import android.os.ParcelFileDescriptor
+ import androidx.lifecycle.AndroidViewModel
+ import androidx.lifecycle.viewModelScope
+ import com.example.data.AppDatabase
+@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.stateIn
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+ import java.io.File
++import java.io.RandomAccessFile
+ 
+ sealed interface ActiveScreen {
+     data object XmbHub : ActiveScreen
+@@ -104,6 +106,10 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+ 
+     private var statsJob: Job? = null
++
++    // FD abierto de la ISO SAF mientras la VM corre (QEMU, en este mismo
++    // proceso, la abre por /proc/self/fd/<n>). Se cierra al lanzar otra o al parar.
++    private var isoFileDescriptor: ParcelFileDescriptor? = null
+     private var currentElapsedSeconds: Long = 0L
+ 
+     init {
+@@ -427,6 +433,60 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+         _activeScreen.value = ActiveScreen.XmbHub
+     }
+ 
++    /**
++     * Copia el firmware UEFI empaquetado en assets a filesDir (donde el
++     * motor nativo lo busca como pflash). Sin este paso QEMU arrancaba
++     * con un archivo inexistente. Idempotente.
++     */
++    private fun ensureEfiFirmware(): String {
++        val context = getApplication<Application>()
++        val dir = File(context.filesDir, "firmware").apply { mkdirs() }
++        val dest = File(dir, "QEMU_EFI.fd")
++        if (!dest.exists() || dest.length() == 0L) {
++            runCatching {
++                context.assets.open("firmware/QEMU_EFI.fd").use { input ->
++                    dest.outputStream().use { output -> input.copyTo(output) }
++                }
++            }
++        }
++        return dest.absolutePath
++    }
++
++    /** Crea la NVRAM (copia de la plantilla firmware) y el disco raw si faltan. */
++    private fun ensureBootDiskAndNvram(profile: IsoProfileEntity) {
++        val nvram = File(profile.nvramPath)
++        if (!nvram.exists()) {
++            nvram.parentFile?.mkdirs()
++            runCatching { File(ensureEfiFirmware()).copyTo(nvram, overwrite = false) }
++        }
++        val disk = File(profile.virtualDiskPath)
++        if (!disk.exists()) {
++            disk.parentFile?.mkdirs()
++            runCatching {
++                RandomAccessFile(disk, "rw").use {
++                    it.setLength(profile.virtualDiskGb.toLong() * 1024L * 1024L * 1024L)
++                }
++            }
++        }
++    }
++
++    /**
++     * QEMU necesita una ruta de host real: un content:// de SAF no vale como
++     * -cdrom. Se abre un fd de la ISO y se pasa /proc/self/fd/<n> (el motor
++     * corre en este mismo proceso). El fd queda abierto hasta el próximo
++     * lanzamiento (resolveIsoPathForQemu cierra el anterior).
++     */
++    private fun resolveIsoPathForQemu(profile: IsoProfileEntity): String {
++        val raw = profile.uriString
++        if (!raw.startsWith("content://")) return raw
++        runCatching { isoFileDescriptor?.close() }
++        val fd = runCatching {
++            getApplication<Application>().contentResolver.openFileDescriptor(Uri.parse(raw), "r")
++        }.getOrNull() ?: return raw
++        isoFileDescriptor = fd
++        return "/proc/self/fd/${fd.fd}"
++    }
++
+     fun launchProfile(profile: IsoProfileEntity) {
+         refreshHardware()
+         val hw = _hardware.value
+@@ -480,10 +540,15 @@ class IsoDeckViewModel(application: Application) : AndroidViewModel(application)
+             }
+ 
+             startForegroundService(profile.name)
+-            val firmwarePath = File(getApplication<Application>().filesDir, "firmware/QEMU_EFI.fd").absolutePath
++            // Arranque real: firmware copiado desde assets (nadie lo hacía),
++            // NVRAM creada desde la plantilla, disco raw creado si falta y la
++            // ISO SAF abierta como ruta /proc/self/fd/<n> que QEMU puede abrir
++            // (un content:// como -cdrom no es una ruta de host válida).
++            ensureBootDiskAndNvram(profile)
++            val firmwarePath = ensureEfiFirmware()
+             val rc = NativeVmBridge.startVm(
+                 containerId = profile.containerId,
+-                isoFdPath = profile.uriString,
++                isoFdPath = resolveIsoPathForQemu(profile),
+                 diskPath = profile.virtualDiskPath,
+                 nvramPath = profile.nvramPath,
+                 firmwarePath = firmwarePath,
+diff --git a/app/src/main/java/com/example/ui/screens/VmConsoleScreen.kt b/app/src/main/java/com/example/ui/screens/VmConsoleScreen.kt
+index 6e30e48..c99ebb1 100644
+--- a/app/src/main/java/com/example/ui/screens/VmConsoleScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/VmConsoleScreen.kt
+@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.example.data.InputPreferencesEntity
+ import com.example.data.MouseMode
+ import com.example.input.VmInputRouter
++import com.example.input.VncDisplayClient
+ import com.example.runtime.NativeVmBridge
+ import com.example.runtime.VmSessionState
+ import com.example.ui.components.FloatingKeyboard
+@@ -115,6 +116,12 @@ fun VmConsoleScreen(
+     }
+     var fbFrameTick by remember { mutableIntStateOf(0) }
+ 
++    // Pantalla real vía VNC del QEMU embebido (127.0.0.1:5900): el QEMU
++    // stock no exporta isodeck_qemu_copy_framebuffer, así que el blit del
++    // bridge siempre devolvía falso y la consola quedaba en negro.
++    var vncBitmap by remember { mutableStateOf<Bitmap?>(null) }
++    var vncTick by remember { mutableIntStateOf(0) }
++
+     val isPaused = when (sessionState) {
+         is VmSessionState.Running -> sessionState.paused
+         is VmSessionState.EngineNotBundled -> sessionState.paused
+@@ -133,11 +140,22 @@ fun VmConsoleScreen(
+         }
+     }
+ 
+-    LaunchedEffect(sessionState) {
++    LaunchedEffect(sessionState is VmSessionState.Running) {
+         if (sessionState is VmSessionState.Running) {
+-            while (true) {
+-                if (NativeVmBridge.copyFramebuffer(fbBitmap)) fbFrameTick++
+-                delay(16L)
++            val client = VncDisplayClient(onFrame = { bmp ->
++                vncBitmap = bmp
++                vncTick++
++            })
++            inputRouter.vncClient = client
++            client.connect()
++            try {
++                while (true) {
++                    if (NativeVmBridge.copyFramebuffer(fbBitmap)) fbFrameTick++
++                    delay(16L)
++                }
++            } finally {
++                inputRouter.vncClient = null
++                client.close()
+             }
+         }
+     }
+@@ -242,9 +260,10 @@ fun VmConsoleScreen(
+             when (sessionState) {
+                 is VmSessionState.Running -> {
+                     val tick = fbFrameTick
+-                    if (tick >= 0) {
++                    val vncTickNow = vncTick
++                    if (tick >= 0 || vncTickNow >= 0) {
+                         Image(
+-                            bitmap = fbBitmap.asImageBitmap(),
++                            bitmap = (vncBitmap ?: fbBitmap).asImageBitmap(),
+                             contentDescription = "Pantalla del contenedor",
+                             contentScale = ContentScale.Fit,
+                             modifier = Modifier.fillMaxSize()

@@ -6,6 +6,13 @@ name: Build ISODECK-XMB (in-repo)
 # Es un build Gradle separado del de OpenDeck (no forma parte del APK de
 # OpenDeck). Ver docs/isodeck-xmb.md.
 #
+# QEMU EMBEBIDO (obligatorio, anti falso positivo): el job
+# build-native-qemu compila libqemu-system-aarch64.so cruzado con el NDK
+# (cacheado por hash de su script) y el job de la app lo descarga, compila
+# el bridge nativo y VERIFICA que el APK contiene el .so de QEMU, el
+# .so del bridge y el firmware. Sin eso ninguna VM puede arrancar, así
+# que un "verde" sin QEMU dentro del APK no debe existir.
+#
 # Se dispara cuando cambia el pin del submódulo o la propia tubería de
 # compilación, al abrir PRs que tocan eso, semanalmente (para detectar
 # roturas del toolchain/pin) y manualmente con workflow_dispatch
@@ -41,7 +48,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-native-qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout OpenDeck with the pinned ISODECK-XMB copy
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build meson pkg-config \
+            python3 python3-venv python3-pip libglib2.0-dev \
+            libpixman-1-dev flex bison curl xz-utils
+
+      - name: Setup Android NDK r28
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r28
+          add-to-path: true
+
+      - name: Cache native QEMU ARM64 build output
+        id: cache-qemu
+        uses: actions/cache@v4
+        with:
+          path: |
+            external/ISODECK-XMB/app/src/main/jniLibs/arm64-v8a
+            external/ISODECK-XMB/app/src/main/assets/firmware
+          key: qemu-arm64-v9.2.0-ndk28-${{ hashFiles('external/ISODECK-XMB/native/build_qemu_arm64.sh') }}
+
+      - name: Cross-compile libqemu-system-aarch64.so
+        if: steps.cache-qemu.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          chmod +x external/ISODECK-XMB/native/build_qemu_arm64.sh
+          ./external/ISODECK-XMB/native/build_qemu_arm64.sh
+
+      - name: Stage QEMU engine artifact
+        run: |
+          stage="$RUNNER_TEMP/qemu-engine"
+          mkdir -p "$stage/jniLibs/arm64-v8a" "$stage/assets/firmware"
+          cp external/ISODECK-XMB/app/src/main/jniLibs/arm64-v8a/libqemu-system-aarch64.so "$stage/jniLibs/arm64-v8a/"
+          cp external/ISODECK-XMB/app/src/main/assets/firmware/QEMU_EFI.fd "$stage/assets/firmware/"
+          ls -lh "$stage/jniLibs/arm64-v8a/libqemu-system-aarch64.so" "$stage/assets/firmware/QEMU_EFI.fd"
+
+      - name: Upload native QEMU engine
+        uses: actions/upload-artifact@v4
+        with:
+          name: isodeck-native-arm64-engine
+          path: ${{ runner.temp }}/qemu-engine
+          if-no-files-found: error
+          retention-days: 7
+
   build-isodeck-xmb:
+    needs: build-native-qemu
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -76,7 +141,7 @@ jobs:
           # OJO: el paquete de plataforma NO es "platforms;android-37" (no
           # existe); compileSdk release(37) minorApiLevel=0 de ISODECK-XMB
           # se satisface con "platforms;android-37.0" (solo en canary).
-          for pkg in "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1"; do
+          for pkg in "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1" "ndk;28.2.13676358"; do
             sdkmanager "$pkg" >/dev/null 2>&1 \
               || sdkmanager --channel=3 "$pkg" >/dev/null 2>&1 \
               || echo "::warning::sdkmanager no pudo instalar $pkg (ni en estable ni en canary)"
@@ -89,8 +154,16 @@ jobs:
       - name: Cache Gradle (wrapper de la copia)
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Download embedded QEMU engine (required)
+        uses: actions/download-artifact@v4
+        with:
+          name: isodeck-native-arm64-engine
+          path: external/ISODECK-XMB/app/src/main
+
       - name: Compile ISODECK-XMB inside this repository
         id: compile
+        env:
+          REQUIRE_EMBEDDED_QEMU: "1"
         run: |
           set +e
           # Reintentos: Maven Central responde 429 (Too Many Requests) de
@@ -170,12 +243,17 @@ jobs:
               | while IFS= read -r line; do echo "::error::$line"; done
           fi
 
-      - name: Verify APK signature (ephemeral CI key)
+      - name: Verify APK signature and embedded QEMU content
         run: |
           APK="$(ls external/ISODECK-XMB/app/build/outputs/apk/release/*.apk | head -n 1)"
           APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
+          # Anti falso positivo: un APK sin motor QEMU no arranca nada.
+          for entry in "lib/arm64-v8a/libqemu-system-aarch64.so" "lib/arm64-v8a/libisodeck_native.so" "assets/firmware/QEMU_EFI.fd"; do
+            unzip -Z1 "$APK" | grep -qx "$entry" || { echo "::error::El APK NO contiene $entry — motor QEMU no empaquetado"; exit 1; }
+            echo "incluido en APK: $entry"
+          done
 
       - name: Summary
         if: always()
@@ -186,6 +264,7 @@ jobs:
             echo "- Copia compilada: \`external/ISODECK-XMB\`"
             echo "- Commit fijado: \`$(git -C external/ISODECK-XMB rev-parse HEAD 2>/dev/null || echo desconocido)\`"
             echo "- Firma: EFÍMERA de CI (solo verifica la compilación; no distribuir como identidad estable)"
+            echo "- QEMU embebido: verificado dentro del APK (libqemu-system-aarch64.so + libisodeck_native.so + firmware), sin esto el run no puede pasar a verde"
             echo "- Tests unitarios upstream: \`${{ steps.tests.outcome }}\` (gate bloqueante; ver annotations si fallan)"
             echo "- Trigger: \`${{ github.event_name }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

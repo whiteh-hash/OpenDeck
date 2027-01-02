@@ -59,14 +59,24 @@ La copia se compila desde OpenDeck, no solo en su repo de origen:
   script las aplica sobre el checkout del submódulo al compilar, de forma
   idempotente. Si upstream las integra, el parche se retira al bumpear el
   pin (el script falla avisando si un parche deja de aplicar limpio).
-  Parche actual: `0001-imported-iso-appears-in-library.patch` (ver abajo).
-- **Nativo:** se compila con `enableNativeBuild=false` (sin el motor QEMU
-  embebido, igual que el fallback del workflow upstream), así que no
-  requiere NDK ni la compilación cruzada de QEMU. **Consecuencia:** este
-  APK importa, lista e inspecciona ISOs, pero al *arrancar* un contenedor
-  muestra la pantalla «motor no embebido» en vez de ejecutar la VM: para
-  arrancar Kali hace falta además el job de compilación cruzada de QEMU
-  (NDK r28) y compilar con `enableNativeBuild=true`.
+  Parches actuales: `0001-imported-iso-appears-in-library.patch` y
+  `0002-embedded-qemu-boot-and-vnc-display.patch` (ver abajo).
+- **Nativo / QEMU embebido (obligatorio):** el workflow compila cruzado
+  `libqemu-system-aarch64.so` con el script de la propia copia
+  (`native/build_qemu_arm64.sh`, NDK r28, cacheado por su hash), lo pasa
+  al job de la app y compila el bridge nativo con
+  `-PenableNativeBuild=true -PhaveEmbeddedQemu=true`. El script de build
+  lleva `REQUIRE_EMBEDDED_QEMU=1` en CI (sin QEMU+firmware en la copia,
+  falla) y el paso de verificación comprueba que el APK contiene
+  `lib/arm64-v8a/libqemu-system-aarch64.so`,
+  `lib/arm64-v8a/libisodeck_native.so` y `assets/firmware/QEMU_EFI.fd`.
+  Un «verde» sin QEMU dentro del APK sería un falso positivo: sin motor,
+  ninguna VM arranca. El parche 0002 además: usa el `main` de QEMU stock
+  cuando falta el símbolo custom `isodeck_qemu_main`, copia el firmware a
+  `filesDir`, crea NVRAM y disco raw si faltan, abre la ISO SAF por
+  `/proc/self/fd/<n>`, y muestra la consola por el servidor VNC del propio
+  QEMU (127.0.0.1:5900) con un cliente RFB Raw mínimo, porque el QEMU
+  stock no exporta `isodeck_qemu_copy_framebuffer`.
 - **CI en este repo:** `.github/workflows/build-isodeck-xmb.yml` corre al
   cambiar el pin (`external/ISODECK-XMB`), `.gitmodules` o la tubería de
   compilación, en PRs que tocan eso, semanalmente y con dispatch manual.
@@ -215,11 +225,19 @@ correcciones:
   y aparece en Sistemas** (quedando adoptada en edición para ajustar sin
   duplicar), el guardado muestra su error si falla, y el hub vacío gana un
   botón directo «Importar ISO». Pendiente de verificación en CI de este
-  repo y de re-prueba en el dispositivo del usuario. Ojo: esto corrige la
-  *aparición/importación*; el *arranque* de Kali en la consola sigue
-  requiriendo el motor QEMU embebido (ver «Nativo» arriba), y la ISO debe
-  ser ARM64 para ejecutarse en este host (una ISO amd64 se lista e
-  inspecciona, pero no puede arrancar en QEMU aarch64).
+  repo y de re-prueba en el dispositivo del usuario.
+- **Reporte en dispositivo (2027-01-02): «no tenía QEMU empaquetada y es
+  justo lo que falta; me estás dando un falso positivo»** — cierto: los
+  runs verdes anteriores compilaban con `enableNativeBuild=false`, así
+  que el APK no tenía motor y no podía arrancar ninguna VM (al lanzar un
+  contenedor salía «motor no embebido»). Corrección: job nativo de QEMU
+  embebido en el workflow de este repo con caché, `REQUIRE_EMBEDDED_QEMU=1`
+  en el script y verificación del contenido del APK (QEMU + bridge +
+  firmware) como gate anti falso positivo, más el parche 0002 de arranque
+  y pantalla VNC descrito arriba. Pendiente: run verde con QEMU compilado
+  en CI y re-prueba en dispositivo. Nota: la ISO debe ser ARM64 para
+  ejecutarse en este host (una ISO amd64 se lista e inspecciona, pero no
+  puede arrancar en QEMU aarch64).
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso

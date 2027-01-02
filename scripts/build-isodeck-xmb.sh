@@ -33,7 +33,8 @@
 #     (solo para verificar la compilación; ese APK no es actualizable ni
 #     distribuible con una identidad estable). Se borra al terminar.
 #
-# Variables de entorno: ISODECK_XMB_PATH (defecto: external/ISODECK-XMB).
+# Variables de entorno: ISODECK_XMB_PATH (defecto: external/ISODECK-XMB);
+# REQUIRE_EMBEDDED_QEMU=1 exige libqemu+firmware en la copia o falla (anti falso positivo).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -179,10 +180,27 @@ else
     fi
 fi
 
+# --- QEMU embebido: detección y guard anti-falso-positivo -------------------------
+# Un APK sin libqemu-system-aarch64.so no puede arrancar ninguna VM: compilar
+# "en verde" sin él es un falso positivo. Si el .so y el firmware están en la
+# copia (los deja el job nativo de CI), se compila el bridge nativo con
+# -PenableNativeBuild=true -PhaveEmbeddedQemu=true. REQUIRE_EMBEDDED_QEMU=1
+# (lo fija el workflow) convierte la ausencia en error BLOCKED.
+EMBEDDED_QEMU_FILE="${SUBMODULE_PATH}/app/src/main/jniLibs/arm64-v8a/libqemu-system-aarch64.so"
+EMBEDDED_FIRMWARE_FILE="${SUBMODULE_PATH}/app/src/main/assets/firmware/QEMU_EFI.fd"
+NATIVE_BUILD_FLAG=false
+if [ -f "${EMBEDDED_QEMU_FILE}" ] && [ -f "${EMBEDDED_FIRMWARE_FILE}" ]; then
+    NATIVE_BUILD_FLAG=true
+fi
+
 # --- Compilación dentro de este repositorio ---------------------------------------
 cd "${SUBMODULE_PATH}"
 chmod +x gradlew || true
-echo "== Compilando ISODECK-XMB (${PINNED_SHA}) dentro de OpenDeck: tipo=${BUILD_TYPE}, tests=${DO_TESTS}, tests_only=${TESTS_ONLY} =="
+echo "== Compilando ISODECK-XMB (${PINNED_SHA}) dentro de OpenDeck: tipo=${BUILD_TYPE}, tests=${DO_TESTS}, tests_only=${TESTS_ONLY}, qemu_embebido=${NATIVE_BUILD_FLAG} =="
+
+if [ "${TESTS_ONLY}" -ne 1 ] && [ "${REQUIRE_EMBEDDED_QEMU:-0}" = "1" ] && [ "${NATIVE_BUILD_FLAG}" != "true" ]; then
+    blocked "REQUIRE_EMBEDDED_QEMU=1 pero falta el motor QEMU en la copia (${EMBEDDED_QEMU_FILE} o ${EMBEDDED_FIRMWARE_FILE}): el APK saldría sin motor y no arrancaría nada"
+fi
 
 if [ "${TESTS_ONLY}" -eq 1 ]; then
     ./gradlew :app:testDebugUnitTest --no-daemon
@@ -195,10 +213,10 @@ if [ "${DO_TESTS}" -eq 1 ]; then
 fi
 
 if [ "${BUILD_TYPE}" = "release" ]; then
-    ./gradlew :app:assembleRelease -PenableNativeBuild=false -PhaveEmbeddedQemu=false --no-daemon
+    ./gradlew :app:assembleRelease -PenableNativeBuild=${NATIVE_BUILD_FLAG} -PhaveEmbeddedQemu=${NATIVE_BUILD_FLAG} --no-daemon
     APK_GLOB="app/build/outputs/apk/release/*.apk"
 else
-    ./gradlew :app:assembleDebug -PenableNativeBuild=false -PhaveEmbeddedQemu=false --no-daemon
+    ./gradlew :app:assembleDebug -PenableNativeBuild=${NATIVE_BUILD_FLAG} -PhaveEmbeddedQemu=${NATIVE_BUILD_FLAG} --no-daemon
     APK_GLOB="app/build/outputs/apk/debug/*.apk"
 fi
 
