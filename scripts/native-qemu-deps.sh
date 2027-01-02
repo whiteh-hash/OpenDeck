@@ -118,6 +118,27 @@ EOF
 make_wrapper "$CLANG" "$WORK/android-clang-wrapper.sh"
 make_wrapper "$CLANGXX" "$WORK/android-clangxx-wrapper.sh"
 
+# Preflight a través del wrapper (el sanity check de meson lo usa como
+# compilador completo, compile+link y link de .o sueltos): si algo falla
+# aquí, el error queda en este log y no dentro de meson.
+printf 'int main(void) { return 0; }\n' > "$WORK/sanitymain.c"
+if "$WORK/android-clang-wrapper.sh" "$WORK/sanitymain.c" -o "$WORK/sanitymain.exe" 2>"$WORK/sanity1.log"; then
+  echo "wrapper preflight 1 OK (main solo, compile+link)"
+else
+  echo "wrapper preflight 1 FALLO (main solo, compile+link):"; cat "$WORK/sanity1.log"
+fi
+if "$CLANG" -c "$WORK/sanitymain.c" -o "$WORK/sanitymain.o" 2>/dev/null && "$WORK/android-clang-wrapper.sh" "$WORK/sanitymain.o" -o "$WORK/sanitymain2.exe" 2>"$WORK/sanity2.log"; then
+  echo "wrapper preflight 2 OK (link de .o suelto)"
+else
+  echo "wrapper preflight 2 FALLO (link de .o suelto):"; cat "$WORK/sanity2.log" 2>/dev/null
+  "$CLANG" "$WORK/sanitymain.o" -o "$WORK/sanitymain3.exe" -L"$PREFIX/lib" -lfrexplshim 2>&1 | head -n 5
+fi
+if "$WORK/android-clang-wrapper.sh" "$WORK/preflight.c" -o "$WORK/preflight2.exe" 2>"$WORK/sanity3.log"; then
+  echo "wrapper preflight 3 OK (main+frexpl vía wrapper)"
+else
+  echo "wrapper preflight 3 FALLO (main+frexpl vía wrapper):"; cat "$WORK/sanity3.log"
+fi
+
 cat > "$WORK/android-aarch64.cross" <<EOF
 [binaries]
 c = '$WORK/android-clang-wrapper.sh'
