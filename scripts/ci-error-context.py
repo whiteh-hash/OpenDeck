@@ -13,12 +13,19 @@ path = sys.argv[1]
 title = sys.argv[2] if len(sys.argv) > 2 else "error de build"
 lines = open(path, errors="replace").read().splitlines()
 
-pat = re.compile(r"ERROR:|error:|make: \*\*\*|Error [0-9]|undefined reference|fatal error|No such file or directory")
-hits = [i for i, l in enumerate(lines) if pat.search(l)]
+decisive = re.compile(r"ERROR:|: error:")
+general = re.compile(r"make: \*\*\*|undefined reference|fatal error|No such file or directory|: error:")
+dhits = [i for i, l in enumerate(lines) if decisive.search(l)]
+ghits = [i for i, l in enumerate(lines) if general.search(l)]
 
 parts = []
-if hits:
-    i = hits[-1]
+if dhits:
+    # Último error decisivo (meson ERROR: o error: del compilador): el
+    # contexto corto incluye línea fuente + caret de clang.
+    i = dhits[-1]
+    parts += lines[max(0, i - 2): i + 5]
+elif ghits:
+    i = ghits[-1]
     parts += lines[max(0, i - 4): i + 8]
 parts.append("=== TAIL ===")
 parts += lines[-12:]

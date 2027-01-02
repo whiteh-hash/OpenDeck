@@ -52,8 +52,12 @@ if [ ! -f "$PREFIX/lib/pkgconfig/libffi.pc" ]; then
   mkdir -p "$WORK/build-libffi"
   (
     cd "$WORK/build-libffi"
+    # clang 19 (NDK r28) trata las declaraciones implícitas como error:
+    # tramp.c usa memfd_create, presente en libc pero sin declarar en
+    # cabecera para API 29 -> degradar ese warning a warning, no error.
     "$WORK/libffi-3.4.4/configure" --host=aarch64-linux-android --prefix="$PREFIX" \
-      CC="$CLANG" CXX="$CLANGXX" CFLAGS="-O2"
+      --disable-docs \
+      CC="$CLANG" CXX="$CLANGXX" CFLAGS="-O2 -Wno-error=implicit-function-declaration"
     make -j"$(nproc)"
     make install
   )
