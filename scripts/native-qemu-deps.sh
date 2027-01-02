@@ -68,11 +68,14 @@ mkdir -p "$PREFIX/lib"
 "$CLANG" -O2 -fPIC -c "$WORK/frexpl_shim.c" -o "$WORK/frexpl_shim.o"
 "$TOOLCHAIN/bin/llvm-ar" rcs "$PREFIX/lib/libfrexplshim.a" "$WORK/frexpl_shim.o"
 
-# -lm interceptado vía LIBRARY_PATH con un linker script GROUP: cualquier
-# link que pida -lm (incluidos los cc.links de glib) resuelve primero
-# nuestro libm.a, que agrupa el libm.so del sysroot y el shim. Nada de
-# wrappers ni flags en el comando del compilador: meson invoca al
-# compilador con sondas tipo `clang -Wl,-v` (detección de linker) y
+# -lm interceptado en dos capas con linker scripts GROUP:
+#  1) $PREFIX/lib/libm.a vía LIBRARY_PATH (para -lm a secas del driver).
+#  2) el propio libm.so del sysroot (glib hace cc.find_library('m'), que
+#     puede resolver la ruta del sysroot directamente y saltarse
+#     LIBRARY_PATH): se mueve el stub a .open-deck-real y en su lugar
+#     queda un GROUP(real, shim). El sysroot es el del runner efímero.
+# Nada de wrappers ni flags en el comando del compilador: meson invoca
+# al compilador con sondas tipo `clang -Wl,-v` (detección de linker) y
 # cualquier flag extra ahí rompe la detección/sanity ("undefined main").
 LIBM_SO="$SYSROOT/usr/lib/aarch64-linux-android/29/libm.so"
 if [ ! -f "$LIBM_SO" ]; then
@@ -82,11 +85,25 @@ if [ -z "${LIBM_SO:-}" ] || [ ! -f "$LIBM_SO" ]; then
   echo "ERROR: no encuentro libm.so del sysroot para API<=29" >&2
   exit 1
 fi
+LIBM_REAL="$LIBM_SO.open-deck-real"
+if [ ! -f "$LIBM_REAL" ]; then
+  if cp "$LIBM_SO" "$LIBM_REAL" 2>/dev/null; then
+    cat > "$LIBM_SO" <<EOF
+GROUP ( $LIBM_REAL $PREFIX/lib/libfrexplshim.a )
+EOF
+    echo "sysroot libm.so interceptado: GROUP(real + shim)"
+  else
+    echo "AVISO: no pude interceptar el libm.so del sysroot (¿sin permisos de escritura?); sigo solo con LIBRARY_PATH" >&2
+    LIBM_REAL="$LIBM_SO"
+  fi
+else
+  echo "sysroot libm.so ya interceptado en una corrida anterior"
+fi
 cat > "$PREFIX/lib/libm.a" <<EOF
-GROUP ( $LIBM_SO $PREFIX/lib/libfrexplshim.a )
+GROUP ( $LIBM_REAL $PREFIX/lib/libfrexplshim.a )
 EOF
 export LIBRARY_PATH="$PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-echo "libm interceptado: GROUP($LIBM_SO + libfrexplshim.a); LIBRARY_PATH=$LIBRARY_PATH"
+echo "libm interceptado: GROUP($LIBM_REAL + libfrexplshim.a); LIBRARY_PATH=$LIBRARY_PATH"
 
 # Preflight: -lm debe resolver frexpl vía el script anterior (igual que
 # el cc.links de glib), y el clang pelado debe pasar un sanity mínimo.
