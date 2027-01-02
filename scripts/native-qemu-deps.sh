@@ -68,6 +68,29 @@ mkdir -p "$PREFIX/lib"
 "$CLANG" -O2 -fPIC -c "$WORK/frexpl_shim.c" -o "$WORK/frexpl_shim.o"
 "$TOOLCHAIN/bin/llvm-ar" rcs "$PREFIX/lib/libfrexplshim.a" "$WORK/frexpl_shim.o"
 
+# Declaraciones visibles en API 29: los headers del NDK r28 esconden
+# frexpl/ldexpl tras su API de introducción (>=35), así que el test de
+# glib (cc.links con -Werror=implicit-function-declaration) ni compila.
+# Los símbolos los aporta el shim vía libm/libc interceptados abajo;
+# aquí solo se hacen visibles las declaraciones en el math.h del
+# sysroot del runner efímero de CI.
+MATH_H="$SYSROOT/usr/include/math.h"
+if [ -f "$MATH_H" ] && ! grep -q "OpenDeck frexpl shim decl" "$MATH_H" 2>/dev/null; then
+  cat >> "$MATH_H" <<'EOF' || echo "AVISO: no pude añadir declaraciones a $MATH_H" >&2
+
+/* OpenDeck frexpl shim decl: visibles en API 29 (ver scripts/native-qemu-deps.sh). */
+#ifdef __cplusplus
+extern "C" {
+#endif
+long double frexpl(long double, int*);
+long double ldexpl(long double, int);
+#ifdef __cplusplus
+}
+#endif
+EOF
+  echo "declaraciones frexpl/ldexpl añadidas a math.h del sysroot"
+fi
+
 # -lm interceptado en dos capas con linker scripts GROUP:
 #  1) $PREFIX/lib/libm.a vía LIBRARY_PATH (para -lm a secas del driver).
 #  2) el propio libm.so del sysroot (glib hace cc.find_library('m'), que
@@ -150,6 +173,20 @@ if "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight.exe" -lm 2>"$WORK/preflight.
 else
   echo "preflight FALLO: -lm no resuelve frexpl:" >&2
   cat "$WORK/preflight.log" >&2
+  exit 1
+fi
+# Preflight calcado del test de glib: sin declaración manual y con
+# -Werror=implicit-function-declaration, como hace meson en cc.links.
+cat > "$WORK/preflight-hdr.c" <<'EOF'
+#include <math.h>
+long double x;
+int main(void) { int e; return frexpl(x, &e) > 0; }
+EOF
+if "$CLANG" -Werror=implicit-function-declaration "$WORK/preflight-hdr.c" -o "$WORK/preflight-hdr.exe" -lm 2>"$WORK/preflight-hdr.log"; then
+  echo "preflight OK: test tipo glib (math.h + -Werror=implicit-function-declaration + -lm)"
+else
+  echo "preflight FALLO: test tipo glib:" >&2
+  cat "$WORK/preflight-hdr.log" >&2
   exit 1
 fi
 printf 'int main(void) { return 0; }\n' > "$WORK/sanitymain.c"
