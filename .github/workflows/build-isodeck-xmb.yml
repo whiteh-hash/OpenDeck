@@ -80,7 +80,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build meson pkg-config \
             python3 python3-venv python3-pip libglib2.0-dev \
-            libpixman-1-dev flex bison curl xz-utils
+            libpixman-1-dev flex bison curl xz-utils gettext
+          # meson fijado en venv: el de apt (1.3.2) puede quedarse corto
+          # para QEMU 9.2/glib 2.80; 1.5.2 es la combinación de la época.
+          python3 -m venv /tmp/meson-venv
+          /tmp/meson-venv/bin/pip install -q "meson==1.5.2" ninja
+          echo "/tmp/meson-venv/bin" >> "$GITHUB_PATH"
+          /tmp/meson-venv/bin/meson --version
 
       - name: Setup Android NDK r28
         uses: nttld/setup-ndk@v1
@@ -96,7 +102,8 @@ jobs:
           path: |
             external/ISODECK-XMB/app/src/main/jniLibs/arm64-v8a
             external/ISODECK-XMB/app/src/main/assets/firmware
-          key: qemu-arm64-v9.2.0-ndk28-${{ hashFiles('external/ISODECK-XMB/native/build_qemu_arm64.sh', 'patches/isodeck-xmb/*.patch', '.github/workflows/build-isodeck-xmb.yml') }}
+            external/ISODECK-XMB/.native-build/prefix
+          key: qemu-arm64-v9.2.0-ndk28-${{ hashFiles('external/ISODECK-XMB/native/build_qemu_arm64.sh', 'patches/isodeck-xmb/*.patch', '.github/workflows/build-isodeck-xmb.yml', 'scripts/native-qemu-deps.sh') }}
 
       # Firmware UEFI: el script de la copia lo descarga de Linaro y si esa
       # URL falla (404/red) aborta antes de compilar nada — era el punto
@@ -131,6 +138,30 @@ jobs:
           test -s "$FW"
           ls -lh "$FW"
 
+      # glib/pixman/libffi para el target Android en el prefijo que espera
+      # build_qemu_arm64.sh: sin esto, su PKG_CONFIG_LIBDIR apunta a un
+      # directorio vacío y el configure de QEMU aborta (glib-2.0 NO).
+      - name: Build target glib/pixman/libffi for Android
+        if: steps.cache-qemu.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set +e
+          chmod +x scripts/native-qemu-deps.sh
+          ./scripts/native-qemu-deps.sh 2>&1 | tee /tmp/qemu-deps.log
+          code="${PIPESTATUS[0]}"
+          if [ "$code" -ne 0 ]; then
+            echo "::error::native-qemu-deps.sh falló con exit $code (contexto del primer ERROR y cola del log en la annotation siguiente)"
+            python3 - <<'PY'
+          lines = open("/tmp/qemu-deps.log", errors="replace").read().splitlines()
+          idx = next((i for i, l in enumerate(lines) if "ERROR" in l), None)
+          block = lines[max(0, idx-5):idx+25] if idx is not None else lines[-35:]
+          text = "\n".join(block).replace("%", "%25").replace("::", ": :").replace("\n", "%0A")
+          print(f"::error::{text[:3800]}")
+          PY
+            exit "$code"
+          fi
+
       - name: Cross-compile libqemu-system-aarch64.so
         if: steps.cache-qemu.outputs.cache-hit != 'true'
         env:
@@ -141,17 +172,18 @@ jobs:
           ls "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep -E "aarch64-linux-android29-clang$|llvm-strip$" || echo "::warning::no veo el clang/strip esperado en el toolchain"
           meson --version || true
           ninja --version || true
-          pkg-config --modversion glib-2.0 pixman-1 || echo "::warning::pkg-config no ve glib/pixman del host"
+          PKG_CONFIG_LIBDIR="external/ISODECK-XMB/.native-build/prefix/lib/pkgconfig" pkg-config --modversion glib-2.0 pixman-1 || echo "::warning::el prefijo destino no expone glib/pixman"
           chmod +x external/ISODECK-XMB/native/build_qemu_arm64.sh
           ./external/ISODECK-XMB/native/build_qemu_arm64.sh 2>&1 | tee /tmp/qemu-build.log
           code="${PIPESTATUS[0]}"
           if [ "$code" -ne 0 ]; then
-            echo "::error::build_qemu_arm64.sh falló con exit $code — últimas líneas del log:"
+            echo "::error::build_qemu_arm64.sh falló con exit $code (contexto del primer ERROR y cola del log en la annotation siguiente)"
             python3 - <<'PY'
-          lines = open("/tmp/qemu-build.log", errors="replace").read().splitlines()[-40:]
-          for l in lines:
-              t = l.replace("%", "%25").replace("\r", " ")
-              print(f"::error::{t[:280]}")
+          lines = open("/tmp/qemu-build.log", errors="replace").read().splitlines()
+          idx = next((i for i, l in enumerate(lines) if "ERROR" in l), None)
+          block = lines[max(0, idx-5):idx+25] if idx is not None else lines[-35:]
+          text = "\n".join(block).replace("%", "%25").replace("::", ": :").replace("\n", "%0A")
+          print(f"::error::{text[:3800]}")
           PY
             exit "$code"
           fi
@@ -161,7 +193,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qemu-build-log-${{ github.run_id }}
-          path: /tmp/qemu-build.log
+          path: |
+            /tmp/qemu-build.log
+            /tmp/qemu-deps.log
           if-no-files-found: ignore
           retention-days: 7
 
