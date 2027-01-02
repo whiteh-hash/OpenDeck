@@ -69,20 +69,49 @@ mkdir -p "$PREFIX/lib"
 
 # Wrappers de compilador: añaden el shim AL FINAL de cada invocación
 # (tras los objetos, donde la extracción de archivos .a funciona) y el
-# header en compilaciones. Los flags en el exelist del cross file iban
-# antes que los objetos y rompían el sanity check de meson; las opciones
-# built-in c_link_args no llegaban a los cc.links de glib.
+# header solo cuando hay fuentes que compilar. Los flags en el exelist
+# del cross file iban antes que los objetos y rompían el sanity check
+# de meson (undefined main); las opciones built-in c_link_args no
+# llegaban a los cc.links de glib. Aquí el propio script prueba en el
+# runner qué flags enlazan bien un programa con main+frexpl y un
+# programa solo con main, y usa esos.
+cat > "$WORK/preflight.c" <<'EOF'
+long double frexpl(long double x, int *exp);
+int main(void) { int e; long double m = frexpl(8.0L, &e); return (m < 0.4L || m >= 0.6L || e != 4) ? 1 : 0; }
+EOF
+LINKFLAGS=""
+for cand in "-L$PREFIX/lib -lfrexplshim" "-Wl,--undefined=frexpl -L$PREFIX/lib -lfrexplshim" "-L$PREFIX/lib -Wl,--whole-archive $PREFIX/lib/libfrexplshim.a -Wl,--no-whole-archive"; do
+  # shellcheck disable=SC2086
+  if "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight.exe" $cand >/dev/null 2>&1; then
+    LINKFLAGS="$cand"
+    break
+  fi
+done
+if [ -z "$LINKFLAGS" ]; then
+  echo "ERROR: ningún juego de flags enlaza frexpl con $CLANG" >&2
+  "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight.exe" -L"$PREFIX/lib" -lfrexplshim >&2 || true
+  exit 1
+fi
+echo "Preflight frexpl OK con flags: $LINKFLAGS"
+
 make_wrapper() {
   local real="$1" wrapper="$2"
   cat > "$wrapper" <<EOF
 #!/usr/bin/env bash
 compile_only=false
-for a in "\$@"; do [ "\$a" = "-c" ] && compile_only=true; done
-if [ "\$compile_only" = false ]; then
-  exec "$real" "\$@" -include "$WORK/frexpl_shim.h" -Wl,--undefined=frexpl -L"$PREFIX/lib" -lfrexplshim
-else
-  exec "$real" "\$@" -include "$WORK/frexpl_shim.h"
+has_source=false
+for a in "\$@"; do
+  [ "\$a" = "-c" ] && compile_only=true
+  case "\$a" in *.c|*.cc|*.cpp|*.cxx|*.C|*.s|*.S) has_source=true ;; esac
+done
+extra=""
+if [ "\$has_source" = true ]; then
+  extra="\$extra -include $WORK/frexpl_shim.h"
 fi
+if [ "\$compile_only" = false ]; then
+  extra="\$extra $LINKFLAGS"
+fi
+exec "$real" "\$@" \$extra
 EOF
   chmod +x "$wrapper"
 }
