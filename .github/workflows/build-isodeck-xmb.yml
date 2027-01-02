@@ -188,6 +188,7 @@ jobs:
         if: steps.cache-qemu.outputs.cache-hit != 'true'
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          LIBRARY_PATH: ${{ github.workspace }}/external/ISODECK-XMB/.native-build/prefix/lib
         run: |
           set +e
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"

@@ -24,11 +24,12 @@ mkdir -p "$PREFIX" "$WORK"
 
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib/aarch64-linux-gnu/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
-# Shim frexpl/ldexpl: bionic API 29 no exporta estos símbolos long double
-# y glib aborta su configure sin frexpl enlazable ("missing or broken
-# beyond repair"). Implementación por escalado exacto (multiplicar por
-# 0.5/2.0 es exacto en binario). Se enlaza en glib vía cross-file y en el
-# binario final de QEMU vía el parche 0003 sobre build_qemu_arm64.sh.
+# Shim frexpl/ldexpl: bionic no exporta estos símbolos long double (a
+# ningún nivel de API) y glib aborta su configure sin frexpl enlazable
+# ("missing or broken beyond repair"). Implementación por escalado
+# exacto (multiplicar por 0.5/2.0 es exacto en binario). Llega a los
+# links vía el libm.a GROUP de LIBRARY_PATH (abajo) y al binario final
+# de QEMU vía el parche 0003 sobre build_qemu_arm64.sh.
 echo "==> [deps 0/3] shim frexpl/ldexpl para bionic"
 cat > "$WORK/frexpl_shim.h" <<'EOF'
 #ifndef FREXPL_SHIM_H
@@ -67,82 +68,51 @@ mkdir -p "$PREFIX/lib"
 "$CLANG" -O2 -fPIC -c "$WORK/frexpl_shim.c" -o "$WORK/frexpl_shim.o"
 "$TOOLCHAIN/bin/llvm-ar" rcs "$PREFIX/lib/libfrexplshim.a" "$WORK/frexpl_shim.o"
 
-# Wrappers de compilador: añaden el shim AL FINAL de cada invocación
-# (tras los objetos, donde la extracción de archivos .a funciona) y el
-# header solo cuando hay fuentes que compilar. Los flags en el exelist
-# del cross file iban antes que los objetos y rompían el sanity check
-# de meson (undefined main); las opciones built-in c_link_args no
-# llegaban a los cc.links de glib. Aquí el propio script prueba en el
-# runner qué flags enlazan bien un programa con main+frexpl y un
-# programa solo con main, y usa esos.
+# -lm interceptado vía LIBRARY_PATH con un linker script GROUP: cualquier
+# link que pida -lm (incluidos los cc.links de glib) resuelve primero
+# nuestro libm.a, que agrupa el libm.so del sysroot y el shim. Nada de
+# wrappers ni flags en el comando del compilador: meson invoca al
+# compilador con sondas tipo `clang -Wl,-v` (detección de linker) y
+# cualquier flag extra ahí rompe la detección/sanity ("undefined main").
+LIBM_SO="$SYSROOT/usr/lib/aarch64-linux-android/29/libm.so"
+if [ ! -f "$LIBM_SO" ]; then
+  LIBM_SO="$(find "$SYSROOT/usr/lib/aarch64-linux-android" -name libm.so 2>/dev/null | sort -V | tail -n 1)"
+fi
+if [ -z "${LIBM_SO:-}" ] || [ ! -f "$LIBM_SO" ]; then
+  echo "ERROR: no encuentro libm.so del sysroot para API<=29" >&2
+  exit 1
+fi
+cat > "$PREFIX/lib/libm.a" <<EOF
+GROUP ( $LIBM_SO $PREFIX/lib/libfrexplshim.a )
+EOF
+export LIBRARY_PATH="$PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+echo "libm interceptado: GROUP($LIBM_SO + libfrexplshim.a); LIBRARY_PATH=$LIBRARY_PATH"
+
+# Preflight: -lm debe resolver frexpl vía el script anterior (igual que
+# el cc.links de glib), y el clang pelado debe pasar un sanity mínimo.
 cat > "$WORK/preflight.c" <<'EOF'
 long double frexpl(long double x, int *exp);
 int main(void) { int e; long double m = frexpl(8.0L, &e); return (m < 0.4L || m >= 0.6L || e != 4) ? 1 : 0; }
 EOF
-LINKFLAGS=""
-for cand in "-L$PREFIX/lib -lfrexplshim" "-Wl,--undefined=frexpl -L$PREFIX/lib -lfrexplshim" "-L$PREFIX/lib -Wl,--whole-archive $PREFIX/lib/libfrexplshim.a -Wl,--no-whole-archive"; do
-  # shellcheck disable=SC2086
-  if "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight.exe" $cand >/dev/null 2>&1; then
-    LINKFLAGS="$cand"
-    break
-  fi
-done
-if [ -z "$LINKFLAGS" ]; then
-  echo "ERROR: ningún juego de flags enlaza frexpl con $CLANG" >&2
-  "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight.exe" -L"$PREFIX/lib" -lfrexplshim >&2 || true
+if "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight.exe" -lm 2>"$WORK/preflight.log"; then
+  echo "preflight OK: -lm resuelve frexpl vía LIBRARY_PATH"
+else
+  echo "preflight FALLO: -lm no resuelve frexpl:" >&2
+  cat "$WORK/preflight.log" >&2
   exit 1
 fi
-echo "Preflight frexpl OK con flags: $LINKFLAGS"
-
-make_wrapper() {
-  local real="$1" wrapper="$2"
-  cat > "$wrapper" <<EOF
-#!/usr/bin/env bash
-compile_only=false
-has_source=false
-for a in "\$@"; do
-  [ "\$a" = "-c" ] && compile_only=true
-  case "\$a" in *.c|*.cc|*.cpp|*.cxx|*.C|*.s|*.S) has_source=true ;; esac
-done
-extra=""
-if [ "\$has_source" = true ]; then
-  extra="\$extra -include $WORK/frexpl_shim.h"
-fi
-if [ "\$compile_only" = false ]; then
-  extra="\$extra $LINKFLAGS"
-fi
-exec "$real" "\$@" \$extra
-EOF
-  chmod +x "$wrapper"
-}
-make_wrapper "$CLANG" "$WORK/android-clang-wrapper.sh"
-make_wrapper "$CLANGXX" "$WORK/android-clangxx-wrapper.sh"
-
-# Preflight a través del wrapper (el sanity check de meson lo usa como
-# compilador completo, compile+link y link de .o sueltos): si algo falla
-# aquí, el error queda en este log y no dentro de meson.
 printf 'int main(void) { return 0; }\n' > "$WORK/sanitymain.c"
-if "$WORK/android-clang-wrapper.sh" "$WORK/sanitymain.c" -o "$WORK/sanitymain.exe" 2>"$WORK/sanity1.log"; then
-  echo "wrapper preflight 1 OK (main solo, compile+link)"
+if "$CLANG" "$WORK/sanitymain.c" -o "$WORK/sanitymain.exe" 2>/dev/null; then
+  echo "preflight OK: sanity main solo con clang pelado"
 else
-  echo "wrapper preflight 1 FALLO (main solo, compile+link):"; cat "$WORK/sanity1.log"
-fi
-if "$CLANG" -c "$WORK/sanitymain.c" -o "$WORK/sanitymain.o" 2>/dev/null && "$WORK/android-clang-wrapper.sh" "$WORK/sanitymain.o" -o "$WORK/sanitymain2.exe" 2>"$WORK/sanity2.log"; then
-  echo "wrapper preflight 2 OK (link de .o suelto)"
-else
-  echo "wrapper preflight 2 FALLO (link de .o suelto):"; cat "$WORK/sanity2.log" 2>/dev/null
-  "$CLANG" "$WORK/sanitymain.o" -o "$WORK/sanitymain3.exe" -L"$PREFIX/lib" -lfrexplshim 2>&1 | head -n 5
-fi
-if "$WORK/android-clang-wrapper.sh" "$WORK/preflight.c" -o "$WORK/preflight2.exe" 2>"$WORK/sanity3.log"; then
-  echo "wrapper preflight 3 OK (main+frexpl vía wrapper)"
-else
-  echo "wrapper preflight 3 FALLO (main+frexpl vía wrapper):"; cat "$WORK/sanity3.log"
+  echo "preflight FALLO: sanity con clang pelado" >&2
+  exit 1
 fi
 
 cat > "$WORK/android-aarch64.cross" <<EOF
 [binaries]
-c = '$WORK/android-clang-wrapper.sh'
-cpp = '$WORK/android-clangxx-wrapper.sh'
+c = '$CLANG'
+cpp = '$CLANGXX'
 ar = '$TOOLCHAIN/bin/llvm-ar'
 strip = '$TOOLCHAIN/bin/llvm-strip'
 pkg-config = 'pkg-config'
