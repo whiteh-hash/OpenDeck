@@ -25,6 +25,8 @@ on:
       - ".gitmodules"
       - "scripts/build-isodeck-xmb.sh"
       - "scripts/watch-isodeck-xmb.sh"
+      - "scripts/native-qemu-deps.sh"
+      - "scripts/ci-error-context.py"
       - "patches/isodeck-xmb/**"
       - ".github/workflows/build-isodeck-xmb.yml"
   pull_request:
@@ -33,6 +35,8 @@ on:
       - ".gitmodules"
       - "scripts/build-isodeck-xmb.sh"
       - "scripts/watch-isodeck-xmb.sh"
+      - "scripts/native-qemu-deps.sh"
+      - "scripts/ci-error-context.py"
       - "patches/isodeck-xmb/**"
       - ".github/workflows/build-isodeck-xmb.yml"
   schedule:
