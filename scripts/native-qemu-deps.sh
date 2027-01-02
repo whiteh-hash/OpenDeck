@@ -109,12 +109,15 @@ if [ ! -f "$PREFIX/lib/pkgconfig/glib-2.0.pc" ]; then
     "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" \
     "https://ftp.gnome.org/pub/GNOME/sources/glib/2.80/glib-2.80.4.tar.xz"
   rm -rf "$WORK/build-glib"
-  # glib 2.80 mezcla tipos: introspection/man-pages/documentation son
-  # feature (=disabled); tests/installed-tests/nls son booleanos (=false).
+  # Tipos según meson_options.txt de glib 2.80.4: feature (introspection,
+  # nls, man-pages, selinux, libmount, libelf) -> =disabled; booleanos
+  # (tests, installed-tests, documentation, xattr) -> =false. Desactivar
+  # selinux/libmount/libelf evita que el cross herede .pc del host x86.
   meson setup "$WORK/build-glib" "$WORK/glib-2.80.4" \
     --cross-file "$CROSS" --prefix="$PREFIX" \
-    -Dintrospection=disabled -Dtests=false -Dinstalled-tests=false -Dnls=false \
-    -Dman-pages=disabled -Ddocumentation=disabled
+    -Dintrospection=disabled -Dtests=false -Dinstalled-tests=false -Dnls=disabled \
+    -Dman-pages=disabled -Ddocumentation=false \
+    -Dselinux=disabled -Dlibmount=disabled -Dlibelf=disabled -Dxattr=false
   ninja -C "$WORK/build-glib"
   ninja -C "$WORK/build-glib" install
 fi
