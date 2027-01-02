@@ -115,7 +115,7 @@ if [ ! -f "$PREFIX/lib/pkgconfig/glib-2.0.pc" ]; then
   # selinux/libmount/libelf evita que el cross herede .pc del host x86.
   meson setup "$WORK/build-glib" "$WORK/glib-2.80.4" \
     --cross-file "$CROSS" --prefix="$PREFIX" \
-    -Dintrospection=disabled -Dtests=false -Dinstalled-tests=false -Dnls=disabled \
+    -Dintrospection=disabled -Dtests=false -Dinstalled_tests=false -Dnls=disabled \
     -Dman-pages=disabled -Ddocumentation=false \
     -Dselinux=disabled -Dlibmount=disabled -Dlibelf=disabled -Dxattr=false
   ninja -C "$WORK/build-glib"
