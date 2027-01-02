@@ -24,6 +24,43 @@ mkdir -p "$PREFIX" "$WORK"
 
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib/aarch64-linux-gnu/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
+# Shim frexpl/ldexpl: bionic API 29 no exporta estos símbolos long double
+# y glib aborta su configure sin frexpl enlazable ("missing or broken
+# beyond repair"). Implementación por escalado exacto (multiplicar por
+# 0.5/2.0 es exacto en binario). Se enlaza en glib vía cross-file y en el
+# binario final de QEMU vía el parche 0003 sobre build_qemu_arm64.sh.
+echo "==> [deps 0/3] shim frexpl/ldexpl para bionic"
+cat > "$WORK/frexpl_shim.h" <<'EOF'
+#ifndef FREXPL_SHIM_H
+#define FREXPL_SHIM_H
+long double frexpl(long double x, int *exp);
+long double ldexpl(long double x, int exp);
+#endif
+EOF
+cat > "$WORK/frexpl_shim.c" <<'EOF'
+#include <math.h>
+long double frexpl(long double x, int *exp) {
+    if (exp) *exp = 0;
+    if (x == 0.0L || !isfinite(x)) return x;
+    int e = 0;
+    long double m = x;
+    while (m >= 1.0L || m <= -1.0L) { m *= 0.5L; e++; }
+    while (m < 0.5L && m > -0.5L) { m *= 2.0L; e--; }
+    if (exp) *exp = e;
+    return m;
+}
+long double ldexpl(long double x, int exp) {
+    if (x == 0.0L || !isfinite(x) || exp == 0) return x;
+    long double m = x;
+    while (exp > 0) { m *= 2.0L; exp--; }
+    while (exp < 0) { m *= 0.5L; exp++; }
+    return m;
+}
+EOF
+mkdir -p "$PREFIX/lib"
+"$CLANG" -O2 -fPIC -c "$WORK/frexpl_shim.c" -o "$WORK/frexpl_shim.o"
+"$TOOLCHAIN/bin/llvm-ar" rcs "$PREFIX/lib/libfrexplshim.a" "$WORK/frexpl_shim.o"
+
 cat > "$WORK/android-aarch64.cross" <<EOF
 [binaries]
 c = '$CLANG'
@@ -35,6 +72,8 @@ pkg-config = 'pkg-config'
 [properties]
 sys_root = '$SYSROOT'
 needs_exe_wrapper = false
+c_args = ['-include', '$WORK/frexpl_shim.h']
+c_link_args = ['-L$PREFIX/lib', '-lfrexplshim']
 
 [host_machine]
 system = 'android'
@@ -78,8 +117,8 @@ if [ ! -f "$PREFIX/lib/pkgconfig/libffi.pc" ]; then
     # tramp.c usa memfd_create, presente en libc pero sin declarar en
     # cabecera para API 29 -> degradar ese warning a warning, no error.
     "$WORK/libffi-3.4.4/configure" --host=aarch64-linux-android --prefix="$PREFIX" \
-      --disable-docs \
-      CC="$CLANG" CXX="$CLANGXX" CFLAGS="-O2 -Wno-error=implicit-function-declaration"
+      --disable-docs --disable-shared --enable-static \
+      CC="$CLANG" CXX="$CLANGXX" CFLAGS="-O2 -fPIC -Wno-error=implicit-function-declaration"
     make -j"$(nproc)"
     make install
   )
@@ -98,7 +137,8 @@ if [ ! -f "$PREFIX/lib/pkgconfig/pixman-1.pc" ]; then
   # -Da64-neon=disabled (y arm-simd): el asm NEON de pixman 0.42.2 usa
   # .endfunc, que el integrated-as de clang (NDK) no acepta; ruta C basta.
   meson setup "$WORK/build-pixman" "$WORK/pixman-0.42.2" \
-    --cross-file "$CROSS" --prefix="$PREFIX" -Dtests=disabled -Dlibpng=disabled -Darm-simd=disabled -Da64-neon=disabled
+    --cross-file "$CROSS" --prefix="$PREFIX" --default-library=static -Db_staticpic=true \
+    -Dtests=disabled -Dlibpng=disabled -Darm-simd=disabled -Da64-neon=disabled
   ninja -C "$WORK/build-pixman"
   ninja -C "$WORK/build-pixman" install
 fi
@@ -114,7 +154,7 @@ if [ ! -f "$PREFIX/lib/pkgconfig/glib-2.0.pc" ]; then
   # (tests, installed-tests, documentation, xattr) -> =false. Desactivar
   # selinux/libmount/libelf evita que el cross herede .pc del host x86.
   meson setup "$WORK/build-glib" "$WORK/glib-2.80.4" \
-    --cross-file "$CROSS" --prefix="$PREFIX" \
+    --cross-file "$CROSS" --prefix="$PREFIX" --default-library=static -Db_staticpic=true \
     -Dintrospection=disabled -Dtests=false -Dinstalled_tests=false -Dnls=disabled \
     -Dman-pages=disabled -Ddocumentation=false \
     -Dselinux=disabled -Dlibmount=disabled -Dlibelf=disabled -Dxattr=false
