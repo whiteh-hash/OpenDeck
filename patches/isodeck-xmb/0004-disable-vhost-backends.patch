@@ -1,12 +1,13 @@
 diff --git a/native/build_qemu_arm64.sh b/native/build_qemu_arm64.sh
-index b821793..fcee2fe 100644
+index b821793..4067cc1 100644
 --- a/native/build_qemu_arm64.sh
 +++ b/native/build_qemu_arm64.sh
-@@ -60,2 +60,7 @@ cd "$BUILD_DIR"
+@@ -60,2 +60,8 @@ cd "$BUILD_DIR"
    --disable-guest-agent \
 +  -Dvhost_user=disabled \
 +  -Dvhost_kernel=disabled \
 +  -Dvhost_net=disabled \
 +  -Dvhost_crypto=disabled \
 +  -Dvhost_vdpa=disabled \
++  -Dvirtfs=disabled \
    --extra-cflags="-O3 -fPIC -march=armv8.2-a -mtune=cortex-a76 -flto=thin" \
