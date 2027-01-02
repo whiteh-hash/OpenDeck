@@ -72,6 +72,8 @@ pkg-config = 'pkg-config'
 [properties]
 sys_root = '$SYSROOT'
 needs_exe_wrapper = false
+
+[built-in options]
 c_args = ['-include', '$WORK/frexpl_shim.h']
 c_link_args = ['-L$PREFIX/lib', '-lfrexplshim']
 
