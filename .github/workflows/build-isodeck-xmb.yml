@@ -156,6 +156,24 @@ jobs:
           code="${PIPESTATUS[0]}"
           if [ "$code" -ne 0 ]; then
             echo "::error::native-qemu-deps.sh falló con exit $code (contexto del primer ERROR y cola del log en la annotation siguiente)"
+            # Extracto del meson-log de glib (comandos/stderr de los checks
+            # fallidos, p. ej. el cc.links de frexpl) al final del log.
+            python3 - <<'PY'
+          import glob
+          out = open("/tmp/qemu-deps.log", "a")
+          for f in sorted(glob.glob("external/ISODECK-XMB/.native-build/deps-src/build-*/meson-logs/meson-log.txt")):
+              lines = open(f, errors="replace").read().splitlines()
+              hits = [i for i, l in enumerate(lines) if "frexpl" in l]
+              if hits:
+                  out.write("\n=== meson-log frexpl en %s ===\n" % f)
+                  shown = set()
+                  for i in hits[:6]:
+                      for j in range(max(0, i-1), min(len(lines), i+7)):
+                          if j not in shown:
+                              out.write(lines[j][:400] + "\n")
+                              shown.add(j)
+          out.close()
+          PY
             python3 scripts/ci-error-context.py /tmp/qemu-deps.log "native-qemu-deps.sh exit $code"
             exit "$code"
           fi

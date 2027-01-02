@@ -33,8 +33,14 @@ echo "==> [deps 0/3] shim frexpl/ldexpl para bionic"
 cat > "$WORK/frexpl_shim.h" <<'EOF'
 #ifndef FREXPL_SHIM_H
 #define FREXPL_SHIM_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 long double frexpl(long double x, int *exp);
 long double ldexpl(long double x, int exp);
+#ifdef __cplusplus
+}
+#endif
 #endif
 EOF
 cat > "$WORK/frexpl_shim.c" <<'EOF'
@@ -63,8 +69,8 @@ mkdir -p "$PREFIX/lib"
 
 cat > "$WORK/android-aarch64.cross" <<EOF
 [binaries]
-c = '$CLANG'
-cpp = '$CLANGXX'
+c = ['$CLANG', '-include', '$WORK/frexpl_shim.h', '-Wl,--undefined=frexpl', '-L$PREFIX/lib', '-lfrexplshim']
+cpp = ['$CLANGXX', '-include', '$WORK/frexpl_shim.h', '-Wl,--undefined=frexpl', '-L$PREFIX/lib', '-lfrexplshim']
 ar = '$TOOLCHAIN/bin/llvm-ar'
 strip = '$TOOLCHAIN/bin/llvm-strip'
 pkg-config = 'pkg-config'
