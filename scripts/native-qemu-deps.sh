@@ -44,11 +44,28 @@ endian = 'little'
 EOF
 CROSS="$WORK/android-aarch64.cross"
 
+# Descarga+extrae un tarball probando varias URLs en orden (los mirrors
+# históricos de freedesktop/GNOME cambian de ruta con los años).
+fetch_src() {
+  local destdir="$1"; shift
+  if [ -d "$WORK/$destdir" ]; then return 0; fi
+  local url
+  for url in "$@"; do
+    echo "Descargando $destdir desde $url"
+    if curl -fsSL --retry 3 "$url" | tar -xf - -C "$WORK"; then
+      if [ -d "$WORK/$destdir" ]; then return 0; fi
+    fi
+    echo "AVISO: falló $url; pruebo la siguiente fuente" >&2
+  done
+  echo "ERROR: no pude descargar $destdir de ninguna fuente" >&2
+  return 1
+}
+
 echo "==> [deps 1/3] libffi 3.4.4 (target Android)"
 if [ ! -f "$PREFIX/lib/pkgconfig/libffi.pc" ]; then
-  if [ ! -d "$WORK/libffi-3.4.4" ]; then
-    curl -fsSL --retry 3 "https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz" | tar -xz -C "$WORK"
-  fi
+  fetch_src libffi-3.4.4 \
+    "https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz" \
+    "https://sourceware.org/pub/libffi/libffi-3.4.4.tar.gz"
   mkdir -p "$WORK/build-libffi"
   (
     cd "$WORK/build-libffi"
@@ -65,9 +82,10 @@ fi
 
 echo "==> [deps 2/3] pixman 0.42.2 (target Android)"
 if [ ! -f "$PREFIX/lib/pkgconfig/pixman-1.pc" ]; then
-  if [ ! -d "$WORK/pixman-0.42.2" ]; then
-    curl -fsSL --retry 3 "https://www.freedesktop.org/software/pixman/releases/pixman-0.42.2.tar.gz" | tar -xz -C "$WORK"
-  fi
+  fetch_src pixman-0.42.2 \
+    "https://www.freedesktop.org/software/pixman/releases/pixman-0.42.2.tar.xz" \
+    "https://www.freedesktop.org/software/pixman/releases/pixman-0.42.2.tar.gz" \
+    "https://gitlab.freedesktop.org/pixman/pixman/-/archive/0.42.2/pixman-0.42.2.tar.gz"
   rm -rf "$WORK/build-pixman"
   meson setup "$WORK/build-pixman" "$WORK/pixman-0.42.2" \
     --cross-file "$CROSS" --prefix="$PREFIX" -Dtests=disabled -Dlibpng=disabled
@@ -77,9 +95,9 @@ fi
 
 echo "==> [deps 3/3] glib 2.80.4 (target Android)"
 if [ ! -f "$PREFIX/lib/pkgconfig/glib-2.0.pc" ]; then
-  if [ ! -d "$WORK/glib-2.80.4" ]; then
-    curl -fsSL --retry 3 "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" | tar -xJ -C "$WORK"
-  fi
+  fetch_src glib-2.80.4 \
+    "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" \
+    "https://ftp.gnome.org/pub/GNOME/sources/glib/2.80/glib-2.80.4.tar.xz"
   rm -rf "$WORK/build-glib"
   meson setup "$WORK/build-glib" "$WORK/glib-2.80.4" \
     --cross-file "$CROSS" --prefix="$PREFIX" \
