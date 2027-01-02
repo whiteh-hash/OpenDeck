@@ -87,10 +87,13 @@ fi
 
 echo "==> [deps 2/3] pixman 0.42.2 (target Android)"
 if [ ! -f "$PREFIX/lib/pkgconfig/pixman-1.pc" ]; then
+  # www.freedesktop.org/software/pixman ya no sirve estos tarballs (404);
+  # los mirrors del anuncio de release son x.org y cairographics.org. El
+  # tag gitlab es "pixman-0.42.2" (el archivo sería pixman-pixman-0.42.2).
   fetch_src pixman-0.42.2 \
-    "https://www.freedesktop.org/software/pixman/releases/pixman-0.42.2.tar.xz" \
-    "https://www.freedesktop.org/software/pixman/releases/pixman-0.42.2.tar.gz" \
-    "https://gitlab.freedesktop.org/pixman/pixman/-/archive/0.42.2/pixman-0.42.2.tar.gz"
+    "https://www.x.org/releases/individual/lib/pixman-0.42.2.tar.xz" \
+    "https://cairographics.org/releases/pixman-0.42.2.tar.gz" \
+    "https://www.x.org/releases/individual/lib/pixman-0.42.2.tar.gz"
   rm -rf "$WORK/build-pixman"
   meson setup "$WORK/build-pixman" "$WORK/pixman-0.42.2" \
     --cross-file "$CROSS" --prefix="$PREFIX" -Dtests=disabled -Dlibpng=disabled
