@@ -109,9 +109,11 @@ if [ ! -f "$PREFIX/lib/pkgconfig/glib-2.0.pc" ]; then
     "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" \
     "https://ftp.gnome.org/pub/GNOME/sources/glib/2.80/glib-2.80.4.tar.xz"
   rm -rf "$WORK/build-glib"
+  # glib 2.80: estas opciones son tipo feature (enabled/disabled/auto),
+  # no booleanos; "=false" lo rechaza meson.
   meson setup "$WORK/build-glib" "$WORK/glib-2.80.4" \
     --cross-file "$CROSS" --prefix="$PREFIX" \
-    -Dintrospection=false -Dtests=false -Dinstalled-tests=false -Dnls=false \
+    -Dintrospection=disabled -Dtests=disabled -Dinstalled-tests=disabled -Dnls=disabled \
     -Dman-pages=disabled -Ddocumentation=disabled
   ninja -C "$WORK/build-glib"
   ninja -C "$WORK/build-glib" install
