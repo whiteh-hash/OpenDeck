@@ -95,8 +95,10 @@ if [ ! -f "$PREFIX/lib/pkgconfig/pixman-1.pc" ]; then
     "https://cairographics.org/releases/pixman-0.42.2.tar.gz" \
     "https://www.x.org/releases/individual/lib/pixman-0.42.2.tar.gz"
   rm -rf "$WORK/build-pixman"
+  # -Darm-simd=disabled: el asm NEON de pixman 0.42.2 usa .endfunc, que el
+  # integrated-as de clang (NDK) no acepta; la ruta C es suficiente aquí.
   meson setup "$WORK/build-pixman" "$WORK/pixman-0.42.2" \
-    --cross-file "$CROSS" --prefix="$PREFIX" -Dtests=disabled -Dlibpng=disabled
+    --cross-file "$CROSS" --prefix="$PREFIX" -Dtests=disabled -Dlibpng=disabled -Darm-simd=disabled
   ninja -C "$WORK/build-pixman"
   ninja -C "$WORK/build-pixman" install
 fi
