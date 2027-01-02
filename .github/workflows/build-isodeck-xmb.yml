@@ -199,9 +199,13 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           LIBRARY_PATH: ${{ github.workspace }}/external/ISODECK-XMB/.native-build/prefix/lib
           # build_qemu_arm64.sh pasa --cross-prefix=<ndk>/bin/aarch64-linux-android29-
-          # y el configure de QEMU deriva pkg-config de ahí (no existe en el
-          # NDK); el override PKG_CONFIG es el previsto para esto.
+          # y el configure de QEMU deriva pkg-config y las binutils de ahí
+          # (no existen con sufijo de API en el NDK); los overrides por
+          # entorno son el mecanismo previsto para esto.
           PKG_CONFIG: /usr/bin/pkg-config
+          NM: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm
+          READELF: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+          OBJCOPY: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy
         run: |
           set +e
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
