@@ -21,9 +21,10 @@ ghits = [i for i, l in enumerate(lines) if general.search(l)]
 parts = []
 if dhits:
     # Último error decisivo (meson ERROR: o error: del compilador): el
-    # contexto corto incluye línea fuente + caret de clang.
+    # contexto amplio hacia atrás incluye el bloque "Code:/Command line:"
+    # que meson imprime antes del stderr del check fallido.
     i = dhits[-1]
-    parts += lines[max(0, i - 2): i + 5]
+    parts += lines[max(0, i - 12): i + 6]
 elif ghits:
     i = ghits[-1]
     parts += lines[max(0, i - 4): i + 8]

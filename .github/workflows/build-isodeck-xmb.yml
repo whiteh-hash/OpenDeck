@@ -174,6 +174,12 @@ jobs:
                               shown.add(j)
           out.close()
           PY
+            python3 - <<'PY'
+          lines = [l for l in open("/tmp/qemu-deps.log", errors="replace").read().splitlines() if "preflight" in l or "Preflight" in l]
+          if lines:
+              text = "\n".join(lines).replace("%", "%25").replace("::", ": :").replace("\n", "%0A")
+              print(f"::error::{text[:1800]}")
+          PY
             python3 scripts/ci-error-context.py /tmp/qemu-deps.log "native-qemu-deps.sh exit $code"
             exit "$code"
           fi
