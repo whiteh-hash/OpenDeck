@@ -30,6 +30,9 @@ elif ghits:
 parts.append("=== TAIL ===")
 parts += lines[-12:]
 
-block = "\n".join(l[:220] for l in parts)
+def trunc(l):
+    return l[:110] + " ... " + l[-110:] if len(l) > 230 else l
+
+block = "\n".join(trunc(l) for l in parts)
 text = block.replace("%", "%25").replace("::", ": :").replace("\n", "%0A")
 print(f"::error::{title}: {text[:3600]}")

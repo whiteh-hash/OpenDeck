@@ -67,10 +67,32 @@ mkdir -p "$PREFIX/lib"
 "$CLANG" -O2 -fPIC -c "$WORK/frexpl_shim.c" -o "$WORK/frexpl_shim.o"
 "$TOOLCHAIN/bin/llvm-ar" rcs "$PREFIX/lib/libfrexplshim.a" "$WORK/frexpl_shim.o"
 
+# Wrappers de compilador: añaden el shim AL FINAL de cada invocación
+# (tras los objetos, donde la extracción de archivos .a funciona) y el
+# header en compilaciones. Los flags en el exelist del cross file iban
+# antes que los objetos y rompían el sanity check de meson; las opciones
+# built-in c_link_args no llegaban a los cc.links de glib.
+make_wrapper() {
+  local real="$1" wrapper="$2"
+  cat > "$wrapper" <<EOF
+#!/usr/bin/env bash
+compile_only=false
+for a in "\$@"; do [ "\$a" = "-c" ] && compile_only=true; done
+if [ "\$compile_only" = false ]; then
+  exec "$real" "\$@" -include "$WORK/frexpl_shim.h" -Wl,--undefined=frexpl -L"$PREFIX/lib" -lfrexplshim
+else
+  exec "$real" "\$@" -include "$WORK/frexpl_shim.h"
+fi
+EOF
+  chmod +x "$wrapper"
+}
+make_wrapper "$CLANG" "$WORK/android-clang-wrapper.sh"
+make_wrapper "$CLANGXX" "$WORK/android-clangxx-wrapper.sh"
+
 cat > "$WORK/android-aarch64.cross" <<EOF
 [binaries]
-c = ['$CLANG', '-include', '$WORK/frexpl_shim.h', '-Wl,--undefined=frexpl', '-L$PREFIX/lib', '-lfrexplshim']
-cpp = ['$CLANGXX', '-include', '$WORK/frexpl_shim.h', '-Wl,--undefined=frexpl', '-L$PREFIX/lib', '-lfrexplshim']
+c = '$WORK/android-clang-wrapper.sh'
+cpp = '$WORK/android-clangxx-wrapper.sh'
 ar = '$TOOLCHAIN/bin/llvm-ar'
 strip = '$TOOLCHAIN/bin/llvm-strip'
 pkg-config = 'pkg-config'
