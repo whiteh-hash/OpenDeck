@@ -105,12 +105,46 @@ EOF
 export LIBRARY_PATH="$PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 echo "libm interceptado: GROUP($LIBM_REAL + libfrexplshim.a); LIBRARY_PATH=$LIBRARY_PATH"
 
+# Segunda capa, la que de verdad cuenta para glib: en bionic las funciones
+# de libm viven en libc.so (libm.so es un stub casi vacío), así que el
+# cc.links(frexpl, dependencies:[libm]) de glib solo puede resolver si el
+# shim está tras libc.so, enlazado siempre. Interceptamos el libc.so del
+# sysroot igual que libm.so: stub real a .open-deck-real + GROUP script.
+LIBC_SO="$SYSROOT/usr/lib/aarch64-linux-android/29/libc.so"
+if [ ! -f "$LIBC_SO" ]; then
+  LIBC_SO="$(find "$SYSROOT/usr/lib/aarch64-linux-android" -name libc.so 2>/dev/null | sort -V | tail -n 1)"
+fi
+if [ -n "${LIBC_SO:-}" ] && [ -f "$LIBC_SO" ]; then
+  LIBC_REAL="$LIBC_SO.open-deck-real"
+  if [ ! -f "$LIBC_REAL" ]; then
+    if cp "$LIBC_SO" "$LIBC_REAL" 2>/dev/null; then
+      cat > "$LIBC_SO" <<EOF
+GROUP ( $LIBC_REAL $PREFIX/lib/libfrexplshim.a )
+EOF
+      echo "sysroot libc.so interceptado: GROUP(real + shim)"
+    else
+      echo "AVISO: no pude interceptar libc.so del sysroot; el check de frexpl de glib puede fallar" >&2
+    fi
+  else
+    echo "sysroot libc.so ya interceptado en una corrida anterior"
+  fi
+else
+  echo "AVISO: no encuentro libc.so del sysroot para interceptarlo" >&2
+fi
+
 # Preflight: -lm debe resolver frexpl vía el script anterior (igual que
 # el cc.links de glib), y el clang pelado debe pasar un sanity mínimo.
 cat > "$WORK/preflight.c" <<'EOF'
 long double frexpl(long double x, int *exp);
 int main(void) { int e; long double m = frexpl(8.0L, &e); return (m < 0.4L || m >= 0.6L || e != 4) ? 1 : 0; }
 EOF
+if "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight-nolm.exe" 2>"$WORK/preflight-nolm.log"; then
+  echo "preflight OK: frexpl resuelve SIN -lm (libc del sysroot interceptado, como el cc.links de glib)"
+else
+  echo "preflight FALLO: frexpl no resuelve sin -lm:" >&2
+  cat "$WORK/preflight-nolm.log" >&2
+  exit 1
+fi
 if "$CLANG" "$WORK/preflight.c" -o "$WORK/preflight.exe" -lm 2>"$WORK/preflight.log"; then
   echo "preflight OK: -lm resuelve frexpl vía LIBRARY_PATH"
 else
