@@ -255,6 +255,26 @@ correcciones:
   llega por VNC según el parche 0002). El comportamiento en runtime
   (syscalls bajo el sandbox de la app, arranque real de QEMU in-process)
   solo se puede confirmar en hardware.
+- **Reporte en dispositivo (2027-01-02): la APK se cierra al arrancar
+  Kali** — causa determinista encontrada revisando el bridge contra el
+  fuente de QEMU 9.2: los args incluían `-cdrom`, que crea un `ide-cd`,
+  pero la máquina `virt` **no tiene bus IDE** (`hw/arm/virt.c` no crea
+  ninguno), así que QEMU abortaba el arranque al instante y, al correr
+  `main` en el mismo proceso que la app, la app entera se cerraba.
+  Corrección como parche local 0005 (+ staging de firmware en CI):
+  ISO por `virtio-scsi`+`scsi-cd`; `argv` con terminador NULL (lo espera
+  el `getopt_long` de `qemu_init`); QEMU aislado en un hijo `fork()` —
+  su `exit()`/crash ya no mata la app: el padre hace `waitpid`
+  (SIGTERM al parar, SIGKILL a los 3 s), vuelca la cola del
+  stdout/stderr del hijo a logcat (tag `IsoDeckNative`) y a
+  `<logsPath>-stderr.log`, y Kotlin muestra esa cola como error en vez
+  de cerrarse; tamaños pflash de 64 MiB validados/rellenados en el
+  staging de CI y en la app (la NVRAM de builds anteriores se recrea).
+  Run [`53238515135`](https://github.com/whiteh-hash/OpenDeck/actions/runs/53238515135)
+  verde con el gate de contenido del APK. Pendiente re-prueba en
+  dispositivo: si QEMU aún falla al arrancar, la app ya no se cierra —
+  mostrará el motivo; quedan por confirmar en hardware el TCG bajo
+  W^X/seccomp de Android (memfd `tcg-jit`) y la pantalla VNC.
 - **CI upstream:** el último run de
   [`Build IsoDeck XMB (Signed Release ARM64)`](https://github.com/whiteh-hash/ISODECK-XMB/actions/runs/53215116799)
   sobre el commit fijado (`0171b48`) terminó en **failure** en el paso
